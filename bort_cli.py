@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from string import Template
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 LOG_FILE = "validate-sdk-integration.log"
 
@@ -82,6 +82,34 @@ UFS_HEALTH_DESCRIPTOR_GLOBS = [
 EMULATOR_HARDWARE = {"goldfish", "ranchu", "cutf_cvm"}
 UFS_HEALTH_SECONTEXT = "u:object_r:memfault_sysfs_ufs_health:s0"
 LOG_ENTRY_SEPARATOR = "============================================================"
+BORT_DIAGNOSTICS_URI = "content://com.memfault.bort.diagnostics/query"
+COLLECT_LOGS_TIMEOUT_S = 120
+DOCS_INTEGRATION_GUIDE = "https://docs.memfault.com/docs/android/android-getting-started-guide"
+DOCS_ADD_SDK_TO_BUILD = f"{DOCS_INTEGRATION_GUIDE}#add-the-sdk-components-to-your-build"
+DOCS_PATCH_BORT = f"{DOCS_INTEGRATION_GUIDE}#patch-bort"
+DOCS_ENABLE_SDK = f"{DOCS_INTEGRATION_GUIDE}#enable-the-sdk"
+DOCS_ENABLE_OTA = (
+    "https://docs.memfault.com/docs/android/android-ota-update-client#enable-ota-update-client"
+)
+HINT_PRODUCT_MK = (
+    "Include vendor/memfault/bort/product.mk in your device makefile, then rebuild and reflash."
+    f" See {DOCS_ADD_SDK_TO_BUILD}"
+)
+HINT_SEPOLICY = (
+    "Include vendor/memfault/bort/BoardConfig.mk in your BoardConfig.mk so that Bort's SELinux"
+    f" policy is built, then rebuild and reflash. See {DOCS_ADD_SDK_TO_BUILD}"
+)
+HINT_DATA_DIR = (
+    "This directory is created at boot by Bort's init .rc files. Fix any missing file or SELinux"
+    " errors above, then reboot."
+)
+HINT_APP_DATA_DIR = (
+    "This directory is created when the app first runs. Fix any app install errors, then reboot."
+)
+
+# A fix suggestion for a failed check: either fixed text, or a function of the command output
+# (None if the command failed) that returns the text, or None when there's nothing to suggest.
+Hint = Union[str, Callable[[Optional[str]], Optional[str]]]
 
 
 def shlex_join(cmd):
@@ -500,34 +528,52 @@ def _format_error(description: str, *details: Any) -> str:  # noqa: ANN401
     return (2 * os.linesep).join(map(str, ("", description, *details)))
 
 
-def _expect_or_errors(*, output: Optional[str], description: str, matcher: _Matcher) -> List[str]:
+def _add_hint(errors: List[str], hint: Optional[Hint], output: Optional[str]) -> List[str]:
+    text = hint(output) if callable(hint) else hint
+    if not text:
+        return errors
+    return [f"{error}{2 * os.linesep}Fix: {text}" for error in errors]
+
+
+def _expect_or_errors(
+    *, output: Optional[str], description: str, matcher: _Matcher, hint: Optional[Hint] = None
+) -> List[str]:
     if output is None:
-        return [_format_error(description, "No output to match")]
+        return _add_hint([_format_error(description, "No output to match")], hint, output)
     passed, reason = matcher(output)
     if not passed:
         logging.info("\t Test failed")
-        return [_format_error(description, "Output did not match:", output, reason)]
+        return _add_hint(
+            [_format_error(description, "Output did not match:", output, reason)], hint, output
+        )
 
     logging.info("\tTest passed")
     return []
 
 
-def _run_shell_cmd_and_expect(*, description: str, cmd: Tuple, matcher: _Matcher) -> List[str]:
+def _run_shell_cmd_and_expect(
+    *, description: str, cmd: Tuple, matcher: _Matcher, hint: Optional[Hint] = None
+) -> List[str]:
     output, errors = _get_shell_cmd_output_and_errors(description=description, cmd=cmd)
     if errors:
-        return errors
-    return _expect_or_errors(output=output, description=description, matcher=matcher)
+        return _add_hint(errors, hint, None)
+    return _expect_or_errors(output=output, description=description, matcher=matcher, hint=hint)
 
 
 def _run_adb_shell_cmd_and_expect(
-    *, description: str, cmd: Tuple, matcher: _Matcher, device: Optional[str] = None
+    *,
+    description: str,
+    cmd: Tuple[str, ...],
+    matcher: _Matcher,
+    device: Optional[str] = None,
+    hint: Optional[Hint] = None,
 ) -> List[str]:
     output, errors = _get_adb_shell_cmd_output_and_errors(
         description=description, cmd=cmd, device=device
     )
     if errors:
-        return errors
-    return _expect_or_errors(output=output, description=description, matcher=matcher)
+        return _add_hint(errors, hint, None)
+    return _expect_or_errors(output=output, description=description, matcher=matcher, hint=hint)
 
 
 def _run_adb_shell_dumpsys_package(
@@ -553,14 +599,23 @@ def _check_file_ownership_and_secontext(
     owner: str,
     group: str,
     secontext: str,
+    missing_hint: str,
     device: Optional[str] = None,
     directory: bool = False,
 ) -> List[str]:
+    def _hint(output: Optional[str]) -> Optional[str]:
+        if not output or "No such file" in output:
+            return missing_hint
+        if secontext not in output:
+            return HINT_SEPOLICY
+        return None
+
     return _run_adb_shell_cmd_and_expect(
         description=f"Verifying {path} is installed correctly",
         cmd=("ls", "-lZd" if directory else "-lZ", path),
         matcher=_RegexMatcher(rf"^{mode}\s[0-9]+\s{owner}\s{group}\s{secontext}.*{path}$"),
         device=device,
+        hint=_hint,
     )
 
 
@@ -576,10 +631,20 @@ def _verify_device_connected(device: Optional[str] = None) -> List[str]:
     If there are multiple devices, `-s` (thus `--device`) must be used as well.
     """
 
+    def _hint(output: Optional[str]) -> str:
+        if output and "unauthorized" in output:
+            return "Unlock the device, accept the USB debugging prompt, then run again."
+        if output and "offline" in output:
+            return "Reconnect the device or run `adb kill-server`, then run again."
+        if device:
+            return f"Connect '{device}', or pass the ID listed by `adb devices` as --device."
+        return "Connect a device with USB debugging enabled and check that `adb devices` lists it."
+
     return _run_shell_cmd_and_expect(
         description="Verifying device is connected",
         cmd=("adb", "devices"),
         matcher=_ConnectedDeviceMatcher(device),
+        hint=_hint,
     )
 
 
@@ -841,8 +906,10 @@ class ValidateConnectedDevice(Command):
         device: Optional[str] = None,
         vendor_feature_name: Optional[str] = None,
         ignore_enabled: bool = False,
+        collect_logs: bool = False,
     ):
         self._bort_app_id = bort_app_id
+        self._collect_logs: bool = collect_logs
         self._bort_ota_app_id = bort_ota_app_id
         self._device: Optional[str] = device
         self._vendor_feature_name = vendor_feature_name or bort_app_id
@@ -851,7 +918,11 @@ class ValidateConnectedDevice(Command):
         self._ignore_enabled = ignore_enabled
         sdk_version = self._query_sdk_version()
         if not sdk_version:
-            sys.exit("Failure: could not get SDK version.")
+            _log_errors(_verify_device_connected(self._device))
+            sys.exit(
+                "Failure: could not get SDK version. Check that `adb devices` lists the device,"
+                " and pass --device if more than one device is connected."
+            )
 
         self.sdk_version = sdk_version
         if self.sdk_version >= 30:
@@ -875,6 +946,11 @@ class ValidateConnectedDevice(Command):
             "--vendor-feature-name", type=str, help="Defaults to the provided Application ID"
         )
         parser.add_argument("--ignore-enabled", action="store_true")
+        parser.add_argument(  # pyright: ignore[reportUnknownMemberType]
+            "--collect-logs",
+            action="store_true",
+            help="Collect device logs and Bort diagnostics into a zip file to send to Memfault support",
+        )
 
     def _getprop(self, key: str) -> Optional[str]:
         output, errors = _get_adb_shell_cmd_output_and_errors(
@@ -922,6 +998,35 @@ class ValidateConnectedDevice(Command):
                 logging.info("\tTest passed")
 
         return errors
+
+    def _bort_xml_hint(self) -> str:
+        etc_dir = f"/{self.path_placeholders[PLACEHOLDER_SYSTEM]}/etc/permissions"
+        return (
+            f"Check that BORT_APPLICATION_ID in bort.properties is {self._bort_app_id} (the value"
+            f" passed as --bort-app-id) and that com.memfault.bort.xml is installed in {etc_dir},"
+            f" then rebuild and reflash. See {DOCS_PATCH_BORT}"
+        )
+
+    def _app_install_hint(self, app_name: str, app_id_hint: str, docs: str) -> Hint:
+        def _hint(output: Optional[str]) -> str:
+            if output and "package:/data/" in output:
+                return (
+                    f"{app_name} was installed with `adb install`, but it must be built into the"
+                    f" system image as a privileged app. Uninstall it, then rebuild and reflash."
+                    f" See {docs}"
+                )
+            return f"{app_name} is not installed. {app_id_hint}Rebuild and reflash. See {docs}"
+
+        return _hint
+
+    def _feature_hint(self, output: Optional[str]) -> str:
+        if output and "feature:com.memfault.bort.privperms" in output:
+            return (
+                "Bort's permissions XML is installed, but with a different feature name. Pass the"
+                " BORT_FEATURE_NAME value from bort.properties as --vendor-feature-name."
+                f" See {DOCS_PATCH_BORT}"
+            )
+        return self._bort_xml_hint()
 
     def _warn(self, message: str) -> None:
         logging.warning("\tWARNING: %s", message)
@@ -1024,6 +1129,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=_replace_placeholders(MEMFAULT_DUMPSTATE_RUNNER_PATH, self.path_placeholders),
+                missing_hint=HINT_PRODUCT_MK,
                 mode="-rwxr-xr-x",
                 owner="root",
                 group="shell",
@@ -1035,6 +1141,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=_replace_placeholders(MEMFAULT_INIT_RC_PATH, self.path_placeholders),
+                missing_hint=HINT_PRODUCT_MK,
                 mode="-rw-r--r--",
                 owner="root",
                 group="root",
@@ -1046,6 +1153,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=MEMFAULT_DUMPSTATE_RUNNER_DATA_PATH,
+                missing_hint=HINT_DATA_DIR,
                 mode="drwxrwxrwx",
                 owner="system",
                 group="system",
@@ -1058,6 +1166,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=_replace_placeholders(MEMFAULT_DUMPSTER_PATH, self.path_placeholders),
+                missing_hint=HINT_PRODUCT_MK,
                 mode="-rwxr-xr-x",
                 owner="root",
                 group="shell",
@@ -1069,6 +1178,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=_replace_placeholders(MEMFAULT_DUMPSTER_RC_PATH, self.path_placeholders),
+                missing_hint=HINT_PRODUCT_MK,
                 mode="-rw-r--r--",
                 owner="root",
                 group="root",
@@ -1080,6 +1190,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=MEMFAULT_DUMPSTER_DATA_PATH,
+                missing_hint=HINT_DATA_DIR,
                 mode="drwx------",
                 owner="root",
                 group="root",
@@ -1093,6 +1204,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=f"/data/data/{self._bort_app_id}/",
+                missing_hint=HINT_APP_DATA_DIR,
                 mode="drwx------",
                 owner="u[0-9]+_a[0-9]+",
                 group="u[0-9]+_a[0-9]+",
@@ -1107,6 +1219,7 @@ class ValidateConnectedDevice(Command):
             self._errors.extend(
                 _check_file_ownership_and_secontext(
                     path=f"/data/data/{self._bort_ota_app_id}/",
+                    missing_hint=HINT_APP_DATA_DIR,
                     mode="drwx------",
                     owner="u[0-9]+_a[0-9]+",
                     group="u[0-9]+_a[0-9]+",
@@ -1119,6 +1232,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=_replace_placeholders(MEMFAULT_STRUCTURED_RC_PATH, self.path_placeholders),
+                missing_hint=HINT_PRODUCT_MK,
                 mode="-rw-r--r--",
                 owner="root",
                 group="root",
@@ -1130,6 +1244,7 @@ class ValidateConnectedDevice(Command):
         self._errors.extend(
             _check_file_ownership_and_secontext(
                 path=f"/data/data/{MEMFAULT_STRUCTURED_APPLICATION_ID}/",
+                missing_hint=HINT_APP_DATA_DIR,
                 mode="drwx------",
                 owner="system",
                 group="system",
@@ -1145,6 +1260,7 @@ class ValidateConnectedDevice(Command):
             self._errors.extend(self._check_sepolicy_cil())
 
     def _check_bort_permissions(self, bort_package_info: Optional[str], sdk_version: int):
+        missing: List[str] = []
         for permission, min_sdk_version in (
             ("android.permission.FOREGROUND_SERVICE", 28),
             ("android.permission.RECEIVE_BOOT_COMPLETED", 1),
@@ -1155,6 +1271,7 @@ class ValidateConnectedDevice(Command):
             ("android.permission.READ_LOGS", 1),
             ("android.permission.PACKAGE_USAGE_STATS", 1),
             ("android.permission.INTERACT_ACROSS_USERS", 1),
+            ("android.permission.REAL_GET_TASKS", 21),
         ):
             if sdk_version < min_sdk_version:
                 logging.info(
@@ -1166,11 +1283,22 @@ class ValidateConnectedDevice(Command):
                 continue
             description = f"Verifying MemfaultBort app has permission '{permission}'"
             logging.info("\n%s", description)
-            self._errors.extend(
-                _expect_or_errors(
-                    output=bort_package_info,
-                    description=description,
-                    matcher=_RegexMatcher(rf"{permission}: granted=true"),
+            if bort_package_info is None:
+                # Already reported as a missing package.
+                logging.info("\t Test failed")
+                continue
+            if re.search(rf"{permission}: granted=true", bort_package_info):
+                logging.info("\tTest passed")
+            else:
+                logging.info("\t Test failed")
+                missing.append(permission)
+
+        if missing:
+            self._errors.append(
+                _format_error(
+                    "Verifying MemfaultBort app permissions",
+                    "Permissions not granted: " + ", ".join(missing),
+                    f"Fix: {self._bort_xml_hint()}",
                 )
             )
 
@@ -1193,17 +1321,28 @@ class ValidateConnectedDevice(Command):
         versions = {_find_version_names(info) for info in package_infos if info}
         if len(versions) > 1:
             self._errors.append(
-                _format_error(description, "Different versions found:", *package_infos)
+                _format_error(
+                    description,
+                    "Different versions found:",
+                    *package_infos,
+                    "Fix: Bort and UsageReporter must come from the same Bort SDK release. Build"
+                    " both from the same release, then rebuild and reflash.",
+                )
             )
 
         logging.info("\tTest passed")
 
     def _query_bort_diagnostics(self) -> Tuple[Dict[str, str], List[str]]:
-        output, errors = _query_provider(
-            "content://com.memfault.bort.diagnostics/query", self._device
-        )
+        output, errors = _query_provider(BORT_DIAGNOSTICS_URI, self._device)
         if not output:
-            self._errors.append(_format_error("Error querying Bort diagnostics provider", *errors))
+            self._errors.append(
+                _format_error(
+                    "Error querying Bort diagnostics provider",
+                    *errors,
+                    "Fix: Bort is not installed, is crashing, or is too old to have the diagnostics"
+                    " provider. Fix any app install errors and check logcat for Bort crashes.",
+                )
+            )
             return {}, []
         """
         Example output:
@@ -1228,13 +1367,28 @@ Row: 1 key=requires_runtime_enable, value=true
             logging.info("   %s = %s", key, value)
         if not self._ignore_enabled:
             if diagnostics.get("enabled", None) != "true":
+                device_arg = f" --device {self._device}" if self._device else ""
                 self._errors.append(
-                    "Bort is not enabled. Bort should be enabled to run the validation tool. To ignore this, run again with --ignore-enabled"
+                    "Bort is not enabled. Fix: enable it with `bort_cli.py enable-bort --bort-app-id"
+                    f" {self._bort_app_id}{device_arg}` and run again, or pass --ignore-enabled to"
+                    f" skip this check. See {DOCS_ENABLE_SDK}"
                 )
         if len(errors) > 0:
             logging.warning("\nBort Errors:")
             for error in errors:
                 logging.warning("   %s", error)
+        failed_jobs = [
+            key[len("job_latest_") :]
+            for key, value in diagnostics.items()
+            if key.startswith("job_latest_")
+            and ("result=Failure" in value or "result=Error:" in value)
+        ]
+        if failed_jobs:
+            self._warn(
+                "The latest run of these Bort jobs failed: "
+                + ", ".join(failed_jobs)
+                + ". Check logcat for errors from Bort around the time they ran."
+            )
         return diagnostics
 
     def _validate_jobs(self):
@@ -1248,6 +1402,84 @@ Row: 1 key=requires_runtime_enable, value=true
         for line in output.splitlines():
             if line.strip().startswith("Unsatisfied constraints:"):
                 logging.info(line)
+
+    def _collect_device_logs(self) -> str:
+        """
+        Gather what Memfault support needs to diagnose a failed integration into a zip file.
+        """
+        timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")  # noqa: DTZ005
+        out_dir = f"bort-validation-logs-{timestamp}"
+        os.makedirs(out_dir)
+        logging.info("\nCollecting device logs into %s", out_dir)
+
+        def _adb_to_file(filename: str, *cmd: str) -> Optional[str]:
+            full_cmd = ["adb", *(["-s", self._device] if self._device else []), *cmd]
+            logging.info("\t%s > %s", shlex_join(full_cmd), filename)
+            try:
+                result = subprocess.run(
+                    full_cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=COLLECT_LOGS_TIMEOUT_S,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                logging.warning("\tWARNING: failed to collect %s: %s", filename, error)
+                return None
+            with open(os.path.join(out_dir, filename), "w", encoding=DEFAULT_ENCODING) as f:
+                f.write(result.stdout)
+            return result.stdout if result.returncode == 0 else None
+
+        # Not available on user builds, which is fine: dmesg is then skipped and SELinux denials
+        # come from logcat instead.
+        _adb_to_file("adb_root.txt", "root")
+        _adb_to_file("adb_wait_for_device.txt", "wait-for-device")
+
+        _adb_to_file("diagnostics.txt", "shell", "content", "query", "--uri", BORT_DIAGNOSTICS_URI)
+        _adb_to_file("getprop.txt", "shell", "getprop")
+        logcat = _adb_to_file("logcat.txt", "logcat", "-d", "-b", "all", "-v", "threadtime")
+        dmesg = _adb_to_file("dmesg.txt", "shell", "dmesg")
+        _adb_to_file(
+            "dumpsys_jobscheduler.txt", "shell", "dumpsys", "jobscheduler", self._bort_app_id
+        )
+        _adb_to_file("dumpsys_dropbox.txt", "shell", "dumpsys", "dropbox")
+        _adb_to_file("pm_list_features.txt", "shell", "pm", "list", "features")
+        for app_id in filter(
+            None, (self._bort_app_id, USAGE_REPORTER_APPLICATION_ID, self._bort_ota_app_id)
+        ):
+            _adb_to_file(f"dumpsys_package_{app_id}.txt", "shell", "dumpsys", "package", app_id)
+            _adb_to_file(f"appops_{app_id}.txt", "shell", "appops", "get", app_id)
+
+        avc_lines = [
+            line
+            for output in (dmesg, logcat)
+            for line in (output or "").splitlines()
+            if "avc: denied" in line
+        ]
+        with open(os.path.join(out_dir, "avc.txt"), "w", encoding=DEFAULT_ENCODING) as f:
+            f.write("\n".join(avc_lines))
+        if avc_lines:
+            self._warn(
+                f"Found {len(avc_lines)} SELinux denials (see avc.txt in the collected logs). Denials naming"
+                " Bort, UsageReporter or MemfaultDumpster point at a sepolicy integration problem"
+                " - see https://mflt.io/android-sepolicy."
+            )
+
+        return out_dir
+
+    def _archive_device_logs(self, out_dir: str) -> None:
+        # Copy the validation log last, so that it includes the summary of errors and warnings.
+        for handler in logging.getLogger("").handlers:
+            handler.flush()
+        if os.path.exists(LOG_FILE):
+            shutil.copy(LOG_FILE, out_dir)
+
+        archive = shutil.make_archive(out_dir, "zip", root_dir=out_dir)
+        shutil.rmtree(out_dir)
+        logging.info("\nLogs collected into %s", archive)
+        logging.info("Please send this file to Memfault support.")
 
     def run(self):
         should_rollover = os.path.exists(LOG_FILE) and os.path.getsize(LOG_FILE) > 0
@@ -1283,6 +1515,11 @@ Row: 1 key=requires_runtime_enable, value=true
                 cmd=("pm", "path", USAGE_REPORTER_APPLICATION_ID),
                 matcher=_RegexMatcher(USAGE_REPORTER_APK_PATH),
                 device=self._device,
+                hint=self._app_install_hint(
+                    "MemfaultUsageReporter",
+                    "Include vendor/memfault/bort/product.mk in your device makefile. ",
+                    DOCS_ADD_SDK_TO_BUILD,
+                ),
             )
         )
         self._errors.extend(
@@ -1291,6 +1528,12 @@ Row: 1 key=requires_runtime_enable, value=true
                 cmd=("pm", "path", self._bort_app_id),
                 matcher=_RegexMatcher(BORT_APK_PATH),
                 device=self._device,
+                hint=self._app_install_hint(
+                    "MemfaultBort",
+                    "Include vendor/memfault/bort/product.mk in your device makefile, and check"
+                    " that --bort-app-id matches BORT_APPLICATION_ID in bort.properties. ",
+                    DOCS_ADD_SDK_TO_BUILD,
+                ),
             )
         )
 
@@ -1301,6 +1544,12 @@ Row: 1 key=requires_runtime_enable, value=true
                     cmd=("pm", "path", self._bort_ota_app_id),
                     matcher=_RegexMatcher(BORT_OTA_APK_PATH),
                     device=self._device,
+                    hint=self._app_install_hint(
+                        "MemfaultBortOta",
+                        "Set TARGET_USES_MFLT_OTA := 1 in your device makefile, and check that"
+                        " --bort-ota-app-id matches BORT_OTA_APPLICATION_ID in bort.properties. ",
+                        DOCS_ENABLE_OTA,
+                    ),
                 )
             )
 
@@ -1310,6 +1559,7 @@ Row: 1 key=requires_runtime_enable, value=true
                 cmd=("pm", "list", "features"),
                 matcher=_RegexMatcher(rf"^feature\:{self._vendor_feature_name}$"),
                 device=self._device,
+                hint=self._feature_hint,
             )
         )
 
@@ -1331,6 +1581,7 @@ Row: 1 key=requires_runtime_enable, value=true
                 cmd=("dumpsys", "deviceidle"),
                 matcher=_IdleWhitelistMatcher(self._bort_app_id),
                 device=self._device,
+                hint=self._bort_xml_hint(),
             )
         )
 
@@ -1338,20 +1589,32 @@ Row: 1 key=requires_runtime_enable, value=true
         self._check_flash_wear_source(diagnostics, has_root)
         self._validate_jobs()
 
-        if self._errors:
-            for error in self._errors:
-                logging.info(LOG_ENTRY_SEPARATOR)
-                logging.info(error)
-            sys.exit(f" Failure: One or more errors detected. See {LOG_FILE} for details")
+        logs_dir = self._collect_device_logs() if self._collect_logs else None
 
         if self._warnings:
             logging.info("")
             for warning in self._warnings:
                 logging.warning("WARNING: %s", warning)
 
-        logging.info("")
-        logging.info("SUCCESS: Bort SDK on the connected device appears to be valid")
-        logging.info("Results written to %s", LOG_FILE)
+        for error in self._errors:
+            logging.info(LOG_ENTRY_SEPARATOR)
+            logging.info(error)
+
+        if not self._errors:
+            logging.info("")
+            logging.info("SUCCESS: Bort SDK on the connected device appears to be valid")
+            logging.info("Results written to %s", LOG_FILE)
+
+        if logs_dir:
+            self._archive_device_logs(logs_dir)
+        elif self._errors or self._warnings:
+            logging.warning(
+                "\nIf you need help resolving these problems, run this command again with"
+                " --collect-logs and send the resulting zip file to Memfault support."
+            )
+
+        if self._errors:
+            sys.exit(f" Failure: One or more errors detected. See {LOG_FILE} for details")
 
 
 class GenerateKeystore(Command):

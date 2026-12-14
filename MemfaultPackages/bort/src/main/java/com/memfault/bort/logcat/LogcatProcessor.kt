@@ -1,7 +1,9 @@
 package com.memfault.bort.logcat
 
 import android.os.Process
+import com.memfault.bort.Cpu
 import com.memfault.bort.DataScrubber
+import com.memfault.bort.IO
 import com.memfault.bort.PackageManagerClient
 import com.memfault.bort.PackageNameAllowList
 import com.memfault.bort.TemporaryFileFactory
@@ -20,14 +22,18 @@ import com.memfault.bort.uploader.FileUploadHoldingArea
 import com.memfault.bort.uploader.LogcatFileUploadPayload
 import com.memfault.bort.uploader.PendingFileUploadEntry
 import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.withContext
 import java.io.BufferedWriter
 import java.io.InputStream
 import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.toKotlinDuration
 
 /**
@@ -42,6 +48,8 @@ class LogcatProcessor @Inject constructor(
     private val combinedTimeProvider: CombinedTimeProvider,
     private val nextLogcatCidProvider: NextLogcatCidProvider,
     private val fileUploadingArea: FileUploadHoldingArea,
+    @IO private val ioCoroutineContext: CoroutineContext,
+    @Cpu private val cpuCoroutineContext: CoroutineContext,
 ) {
     suspend fun process(
         inputStream: InputStream,
@@ -56,10 +64,14 @@ class LogcatProcessor @Inject constructor(
             prefix = "logcat-scrubbed",
             suffix = ".txt",
         ).useFile { scrubbedFile, preventDeletion ->
-            val (timeStart, initialTimeEnd) = scrubbedFile.outputStream().bufferedWriter().use { scrubbedWriter ->
-                inputStream.use { input ->
-                    input.bufferedReader().useLines { lines ->
-                        lines.asFlow().toLogcatLines(command)
+            // Read the stream on the IO dispatcher but parse on CPU. We do it in chunks of [LINES_PER_CHUNK]
+            // to avoid context switching overhead.
+            val (timeStart, initialTimeEnd) = withContext(cpuCoroutineContext) {
+                scrubbedFile.outputStream().bufferedWriter().use { scrubbedWriter ->
+                    inputStream.bufferedReader().use { reader ->
+                        reader.lineSequence().chunked(LINES_PER_CHUNK).asFlow().flowOn(ioCoroutineContext)
+                            .transform { lines -> lines.forEach { emit(it) } }
+                            .toLogcatLines(command)
                             .onEach { line -> lineProcessors.forEach { it.process(line, packageManagerReport) } }
                             .map { it.scrub(dataScrubber, allowedUids) }
                             .onEach { it.writeTo(scrubbedWriter) }
@@ -110,6 +122,8 @@ class LogcatProcessor @Inject constructor(
     }
 }
 
+private const val LINES_PER_CHUNK = 512
+
 data class LogcatProcessorResult(
     val timeStart: Instant,
     val timeEnd: Instant,
@@ -123,16 +137,17 @@ internal fun PackageManagerReport.toAllowedUids(allowList: PackageNameAllowList)
 internal fun LogcatLine.scrub(
     scrubber: DataScrubber,
     allowedUids: Set<Int>,
-) = copy(
-    message = message?.let { msg ->
-        when {
-            uid != null && uid >= Process.FIRST_APPLICATION_UID && allowedUids.isNotEmpty() && uid !in allowedUids ->
-                scrubber.scrubEntirely(msg)
+): LogcatLine {
+    val msg = message ?: return this
+    val scrubbed = when {
+        uid != null && uid >= Process.FIRST_APPLICATION_UID && allowedUids.isNotEmpty() && uid !in allowedUids ->
+            scrubber.scrubEntirely(msg)
 
-            else -> scrubber(msg)
-        }
-    },
-)
+        else -> scrubber(msg)
+    }
+    // Most lines need no scrubbing, avoid allocating a copy for them.
+    return if (scrubbed == msg) this else copy(message = scrubbed)
+}
 
 internal fun LogcatLine.writeTo(writer: BufferedWriter) {
     lineUpToTag?.let { writer.write(it) }

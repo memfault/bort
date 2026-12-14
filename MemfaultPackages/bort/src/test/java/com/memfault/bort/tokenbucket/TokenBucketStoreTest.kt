@@ -229,6 +229,79 @@ class TokenBucketStoreTest {
         assertThat(store.edit { it.upsertBucket(key)?.take(tag = "test") }).isNotNull().isTrue()
     }
 
+    private fun storeWithToken(storage: TokenBucketStorage, maxBuckets: Int = 1): TokenBucketStore =
+        RealTokenBucketStore(
+            storage = storage,
+            getMaxBuckets = { maxBuckets },
+            getTokenBucketFactory = { tokenBucketFactory },
+            devMode = DevModeDisabled,
+        )
+
+    private fun storedToken(count: Int) = StoredTokenBucketMap(
+        mapOf(
+            key to StoredTokenBucket(
+                count = count,
+                capacity = capacity,
+                period = BoxedDuration(period),
+                periodStartElapsedRealtime = BoxedDuration(mockElapsedRealtime.now),
+            ),
+        ),
+    )
+
+    @Test
+    fun canTakeSimpleDoesNotChangeTheStore() {
+        val stored = storedToken(count = 1)
+        val storage = spyk(MockTokenBucketStorage(map = stored))
+        val store = storeWithToken(storage)
+
+        assertThat(store.canTakeSimple(key = key)).isTrue()
+        assertThat(store.canTakeSimple(key = key, n = 2)).isFalse()
+
+        mockElapsedRealtime.now += period
+        assertThat(store.canTakeSimple(key = key, n = 2)).isTrue()
+
+        verify(exactly = 0) { storage.writeMap(any()) }
+        assertThat(storage.map).isEqualTo(stored)
+        assertThat(store.takeSimple(key = key, n = 2, tag = "test")).isTrue()
+    }
+
+    @Test
+    fun canTakeSimpleMatchesTakeSimple() {
+        val store = storeWithToken(MockTokenBucketStorage(map = storedToken(count = 1)))
+
+        assertThat(store.canTakeSimple(key = key)).isTrue()
+        assertThat(store.takeSimple(key = key, tag = "test")).isTrue()
+        assertThat(store.canTakeSimple(key = key)).isFalse()
+        assertThat(store.takeSimple(key = key, tag = "test")).isFalse()
+    }
+
+    @Test
+    fun canTakeSimpleForNewBucket() {
+        val storage = spyk(MockTokenBucketStorage(map = StoredTokenBucketMap()))
+
+        assertThat(storeWithToken(storage).canTakeSimple(key = key, n = capacity)).isTrue()
+        assertThat(storeWithToken(storage).canTakeSimple(key = key, n = capacity + 1)).isFalse()
+        assertThat(storeWithToken(storage, maxBuckets = 0).canTakeSimple(key = key)).isFalse()
+        verify(exactly = 0) { storage.writeMap(any()) }
+    }
+
+    @Test
+    fun canTakeSimpleInDevMode() {
+        val storage = spyk(MockTokenBucketStorage(map = storedToken(count = 0)))
+        val store: TokenBucketStore = RealTokenBucketStore(
+            storage = storage,
+            getMaxBuckets = { 1 },
+            getTokenBucketFactory = { tokenBucketFactory },
+            devMode = object : DevMode {
+                override fun isEnabled(): Boolean = true
+                override fun updateMetric() = Unit
+            },
+        )
+
+        assertThat(store.canTakeSimple(key = key)).isTrue()
+        verify { storage wasNot Called }
+    }
+
     @Test
     fun devModeBypassesRateLimiting() {
         val map = spyk(

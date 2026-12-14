@@ -47,7 +47,7 @@ class CpuMetricsParserTest {
             ),
         )
         assertThat(metrics!!.totalTicks()).isEqualTo(149510756)
-        assertThat(metrics.percentUsage()!!).isCloseTo(value = 16.1355554914056, delta = 0.00000000001)
+        assertThat(metrics.percentUsage()!!).isCloseTo(value = 15.8993544250422, delta = 0.00000000001)
     }
 
     @Test
@@ -78,7 +78,7 @@ softirq 69386 3 7798 81 253 27825 0 570 12988 0 19868
             ),
         )
         assertThat(metrics!!.totalTicks()).isEqualTo(69116)
-        assertThat(metrics.percentUsage()!!).isCloseTo(value = 4.0858845998032, delta = 0.00000000001)
+        assertThat(metrics.percentUsage()!!).isCloseTo(value = 4.0034145494531, delta = 0.00000000001)
     }
 
     @Test

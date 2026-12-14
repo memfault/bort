@@ -2,6 +2,7 @@ package com.memfault.bort.clientserver
 
 import android.app.Application
 import com.memfault.bort.BortJson
+import com.memfault.bort.Cpu
 import com.memfault.bort.DevMode
 import com.memfault.bort.DeviceInfoProvider
 import com.memfault.bort.MarFileSampledHoldingDir
@@ -32,6 +33,7 @@ import com.memfault.bort.time.CombinedTimeProvider
 import com.memfault.bort.uploader.EnqueuePreparedUploadTask
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import org.jetbrains.annotations.VisibleForTesting
 import java.io.File
@@ -39,6 +41,7 @@ import java.time.Duration
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.toJavaDuration
 
@@ -385,12 +388,16 @@ class OneTimeMarUpload @Inject constructor(
     private val enqueuePreparedUploadTask: EnqueuePreparedUploadTask,
     private val deviceInfoProvider: DeviceInfoProvider,
     private val application: Application,
+    @Cpu private val cpuCoroutineContext: CoroutineContext,
 ) {
     suspend fun uploadMarFile(marFileToUpload: File) {
         val deviceInfo = deviceInfoProvider.getDeviceInfo()
+        val payload = withContext(cpuCoroutineContext) {
+            MarBatchingTask.createMarPayload(marFileToUpload, deviceInfo)
+        }
         enqueuePreparedUploadTask.upload(
             file = marFileToUpload,
-            metadata = Payload.MarPayload(MarBatchingTask.createMarPayload(marFileToUpload, deviceInfo)),
+            metadata = Payload.MarPayload(payload),
             debugTag = MarBatchingTask.UPLOAD_TAG_MAR,
             shouldCompress = false,
             applyJitter = true,

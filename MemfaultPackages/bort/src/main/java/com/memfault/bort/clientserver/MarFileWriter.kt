@@ -2,6 +2,7 @@ package com.memfault.bort.clientserver
 
 import androidx.annotation.VisibleForTesting
 import com.memfault.bort.BortJson
+import com.memfault.bort.Cpu
 import com.memfault.bort.DeviceInfo
 import com.memfault.bort.SOFTWARE_TYPE
 import com.memfault.bort.TemporaryFileFactory
@@ -11,6 +12,7 @@ import com.memfault.bort.settings.HttpApiSettings
 import com.memfault.bort.settings.ZipCompressionLevel
 import com.memfault.bort.shared.Logger
 import com.memfault.bort.zip.openZipFile
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import java.io.File
 import java.io.FileOutputStream
@@ -18,46 +20,50 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.inject.Inject
+import kotlin.coroutines.CoroutineContext
 
 class MarFileWriter @Inject constructor(
     private val httpSettings: HttpApiSettings,
     private val temporaryFileFactory: TemporaryFileFactory,
     private val zipCompressionLevel: ZipCompressionLevel,
+    @Cpu private val cpuCoroutineContext: CoroutineContext,
 ) {
-    fun createMarFile(
+    suspend fun createMarFile(
         file: File?,
         manifest: MarManifest,
-    ): Result<MarFileWithManifest> = runCatching {
-        val marFile = createMarFile(manifest.type).useFile { marFile, preventDeletion ->
-            writeMarFile(
-                marFile = marFile,
-                manifest = manifest,
-                inputFile = file,
-                compressionLevel = zipCompressionLevel(),
-            )
-            preventDeletion()
-            marFile
-        }
-
-        return Result.success(MarFileWithManifest(marFile, manifest))
-    }
-
-    fun batchMarFiles(inputMarFiles: List<File>): List<File> {
-        if (inputMarFiles.isEmpty()) return emptyList()
-        val batches = splitFilesIntoBatchesForMaxSize(inputMarFiles)
-        val batchedFiles = batches.map { batch ->
-            createMarFile(type = BATCHED_MAR_TYPE).useFile { file, preventDeletion ->
-                Logger.v("Batching files [${batch.joinToString()}] to $file.")
-                writeBatchedMarFile(
-                    marFile = file,
-                    inputFiles = batch,
+    ): Result<MarFileWithManifest> = withContext(cpuCoroutineContext) {
+        runCatching {
+            val marFile = createMarFile(manifest.type).useFile { marFile, preventDeletion ->
+                writeMarFile(
+                    marFile = marFile,
+                    manifest = manifest,
+                    inputFile = file,
                     compressionLevel = zipCompressionLevel(),
                 )
                 preventDeletion()
-                file
+                marFile
+            }
+            MarFileWithManifest(marFile, manifest)
+        }
+    }
+
+    suspend fun batchMarFiles(inputMarFiles: List<File>): List<File> {
+        if (inputMarFiles.isEmpty()) return emptyList()
+        val batches = splitFilesIntoBatchesForMaxSize(inputMarFiles)
+        return withContext(cpuCoroutineContext) {
+            batches.map { batch ->
+                createMarFile(type = BATCHED_MAR_TYPE).useFile { file, preventDeletion ->
+                    Logger.v("Batching files [${batch.joinToString()}] to $file.")
+                    writeBatchedMarFile(
+                        marFile = file,
+                        inputFiles = batch,
+                        compressionLevel = zipCompressionLevel(),
+                    )
+                    preventDeletion()
+                    file
+                }
             }
         }
-        return batchedFiles
     }
 
     @VisibleForTesting
@@ -77,7 +83,7 @@ class MarFileWriter @Inject constructor(
         )
 
     companion object {
-        private const val MANIFEST_NAME = "manifest.json"
+        const val MANIFEST_NAME = "manifest.json"
         const val MAR_EXTENSION = "mar"
         const val BATCHED_MAR_TYPE = "batched"
 

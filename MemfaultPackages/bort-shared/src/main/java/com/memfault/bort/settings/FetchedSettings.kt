@@ -434,6 +434,16 @@ data class FetchedSettings(
         maxBuckets = 15,
     ),
 
+    @SerialName("custom_data_recording.max_size_bytes")
+    val customDataRecordingMaxSizeBytes: Long = 20_000_000,
+
+    @SerialName("custom_data_recording.rate_limiting_settings")
+    val customDataRecordingRateLimitingSettings: RateLimitingSettings = RateLimitingSettings(
+        defaultCapacity = 1,
+        defaultPeriod = 1.days.boxed(),
+        maxBuckets = 1,
+    ),
+
     @SerialName("sampling.logging_active")
     val fleetSamplingLoggingActive: Boolean = false,
 

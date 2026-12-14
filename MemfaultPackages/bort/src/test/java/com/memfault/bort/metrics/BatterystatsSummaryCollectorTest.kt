@@ -62,6 +62,7 @@ internal class BatterystatsSummaryCollectorTest {
         batteryStatsSummaryProvider = provider,
         significantAppsProvider = significantAppsProvider,
         ioCoroutineContext = testScheduler,
+        cpuCoroutineContext = testScheduler,
     )
 
     private val CHECKIN_1_DISCHARGING = BatteryStatsSummary(

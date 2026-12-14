@@ -32,21 +32,26 @@ class OtaApp : Application(), Configuration.Provider {
     @Inject lateinit var rootScopeBuilder: RootScopeBuilder
 
     override fun onCreate() {
+        Logger.initTags(tag = "bort-ota", testTag = "bort-ota-test")
+
+        // Check before super.onCreate(): Hilt injection reads Bort's settings provider, which starts Bort for this
+        // user. Bort then exits, and the system kills this process too before it can disable its components.
+        if (!isPrimaryUser()) {
+            // Settings aren't injected yet, and the default level drops all logcat output.
+            Logger.updateMinLogcatLevel(LogLevel.WARN)
+            Logger.w("bort-ota disabled for secondary user")
+            disableAppComponents(applicationContext)
+            exitProcess(0)
+        }
+
         super.onCreate()
 
-        Logger.initTags(tag = "bort-ota", testTag = "bort-ota-test")
         Logger.initSettings(
             LoggerSettings(
                 minLogcatLevel = otaLoggerSettings.minLogcatLevel,
                 minStructuredLevel = LogLevel.INFO,
             ),
         )
-
-        if (!isPrimaryUser()) {
-            Logger.w("bort-ota disabled for secondary user")
-            disableAppComponents(applicationContext)
-            exitProcess(0)
-        }
 
         rootScopeBuilder.onCreate("ota-root")
 

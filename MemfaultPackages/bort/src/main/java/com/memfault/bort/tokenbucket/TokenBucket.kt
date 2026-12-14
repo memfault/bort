@@ -63,12 +63,23 @@ class TokenBucket(
     }
 
     /**
+     * Whether n tokens could be taken at the current time, without changing the bucket or recording metrics.
+     */
+    fun canTake(n: Int = 1): Boolean {
+        val periods = elapsedPeriods()
+        val countNow = if (periods < 1.0) count else minOf(count + periods.toInt(), capacity)
+        return countNow >= n
+    }
+
+    // Note that _periodStartElapsedRealtime may be negative, if time was carried over from the previous boot.
+    private fun elapsedPeriods(): Double = floor((elapsedRealtime() - _periodStartElapsedRealtime) / period)
+
+    /**
      * Re-ups the token count based on the current time.
      */
     internal fun feed(tag: String? = null) {
         val now = elapsedRealtime()
-        // Note that _periodStartElapsedRealtime may be negative, if time was carried over from the previous boot.
-        val periods = floor((now - _periodStartElapsedRealtime) / period)
+        val periods = elapsedPeriods()
         if (tag in DEBUG_TAGS) {
             Logger.d(
                 "feeding $tag: prevCount=$count now=$now " +

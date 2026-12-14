@@ -65,8 +65,7 @@ class CpuMetricsCollectorTest {
         )
         collector.collect()
         assertThat(prevUsage).isEqualTo(usage)
-        verify { reporter.reportUsage(75.0) }
-        confirmVerified(reporter)
+        verify { reporter wasNot Called }
     }
 
     @Test
@@ -93,8 +92,7 @@ class CpuMetricsCollectorTest {
         )
         collector.collect()
         assertThat(prevUsage).isEqualTo(usage)
-        verify { reporter.reportUsage(75.0) }
-        confirmVerified(reporter)
+        verify { reporter wasNot Called }
     }
 
     @Test
@@ -121,7 +119,7 @@ class CpuMetricsCollectorTest {
         )
         collector.collect()
         assertThat(prevUsage).isEqualTo(usage)
-        verify { reporter.reportUsage(25.0) }
+        verify { reporter.reportUsage(15.0) }
         confirmVerified(reporter)
     }
 
@@ -230,7 +228,7 @@ class CpuMetricsCollectorTest {
         collector.collect()
         assertThat(prevUsage).isEqualTo(usage)
 
-        verify { reporter.reportUsage(25.0) }
+        verify { reporter.reportUsage(15.0) }
         verify { reporter.reportProcessUsage("com.memfault.bort", 25.0, createMetric = false) }
         verify {
             reporter.reportProcessUsage("com.android.systemui_____.with_invalid_chars", 10.0, createMetric = false)
@@ -281,7 +279,7 @@ class CpuMetricsCollectorTest {
             bootId = "1",
         )
         collector.collect()
-        verify { reporter.reportUsage(25.0) }
+        verify { reporter.reportUsage(15.0) }
         confirmVerified(reporter)
     }
 
@@ -335,7 +333,7 @@ class CpuMetricsCollectorTest {
         collector.collect()
         assertThat(prevUsage).isEqualTo(usage)
 
-        verify { reporter.reportUsage(25.0) }
+        verify { reporter.reportUsage(15.0) }
 
         // We are limiting to the top 3 processes, sorted by cpu usage, but we should still get interesting processes
         verify { reporter.reportProcessUsage("1", 70.0, createMetric = false) }

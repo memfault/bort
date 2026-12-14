@@ -9,6 +9,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.memfault.bort.Cpu
 import com.memfault.bort.DeviceInfo
 import com.memfault.bort.DeviceInfoProvider
 import com.memfault.bort.FileUploadToken
@@ -18,6 +19,8 @@ import com.memfault.bort.Payload.MarPayload
 import com.memfault.bort.Task
 import com.memfault.bort.TaskResult
 import com.memfault.bort.TemporaryFileFactory
+import com.memfault.bort.customdatarecording.cleanupCustomDataRecordingDirectories
+import com.memfault.bort.customdatarecording.customDataRecordingDirectoriesSize
 import com.memfault.bort.diagnostics.BortErrorType.FileCleanupError
 import com.memfault.bort.diagnostics.BortErrors
 import com.memfault.bort.fileExt.md5Hex
@@ -64,6 +67,7 @@ class MarBatchingTask @Inject constructor(
     private val storageSettings: StorageSettings,
     private val bortErrors: BortErrors,
     @IO private val ioCoroutineContext: CoroutineContext,
+    @Cpu private val cpuCoroutineContext: CoroutineContext,
 ) : Task<Unit> {
     private val bortTempDeletedMetric = Reporting.report().counter(
         name = "bort_temp_deleted",
@@ -80,13 +84,14 @@ class MarBatchingTask @Inject constructor(
     override suspend fun doWork(input: Unit): TaskResult = withContext(ioCoroutineContext) {
         try {
             temporaryFileFactory.temporaryFileDirectory?.let { tempDir ->
-                bortTempStorageUsedMetric.record(tempDir.directorySize())
+                bortTempStorageUsedMetric.record(tempDir.directorySize() + tempDir.customDataRecordingDirectoriesSize())
                 val result = cleanupFiles(
                     dir = tempDir,
                     maxDirStorageBytes = storageSettings.bortTempMaxStorageBytes,
                     maxFileAge = storageSettings.bortTempMaxStorageAge,
                 )
-                val deleted = result.deletedForStorageCount + result.deletedForAgeCount
+                val deleted = result.deletedForStorageCount + result.deletedForAgeCount +
+                    cleanupCustomDataRecordingDirectories(tempDir)
                 if (deleted > 0) {
                     Logger.d("Deleted $deleted bort temp files to stay under storage limit")
                     bortTempDeletedMetric.incrementBy(deleted)
@@ -107,9 +112,10 @@ class MarBatchingTask @Inject constructor(
 
         val deviceInfo = deviceInfoProvider.getDeviceInfo()
         marFileHoldingArea.bundleMarFilesForUpload().forEach { marFile ->
+            val payload = withContext(cpuCoroutineContext) { createMarPayload(marFile, deviceInfo) }
             enqueuePreparedUploadTask.upload(
                 file = marFile,
-                metadata = MarPayload(createMarPayload(marFile, deviceInfo)),
+                metadata = MarPayload(payload),
                 debugTag = UPLOAD_TAG_MAR,
                 shouldCompress = false,
                 // Jitter was applied when batching - don't apply again for the upload.

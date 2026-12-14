@@ -329,6 +329,13 @@ open class DynamicSettingsProvider @Inject constructor(
             get() = settings.selinuxViolationEventsRateLimitingSettings
     }
 
+    override val customDataRecordingSettings = object : CustomDataRecordingSettings {
+        override val maxSizeBytes: Long
+            get() = settings.customDataRecordingMaxSizeBytes
+        override val rateLimitingSettings: RateLimitingSettings
+            get() = settings.customDataRecordingRateLimitingSettings
+    }
+
     override val dataScrubbingSettings = object : DataScrubbingSettings {
         override val rules: List<DataScrubbingRule>
             get() = settings.dataScrubbingRules

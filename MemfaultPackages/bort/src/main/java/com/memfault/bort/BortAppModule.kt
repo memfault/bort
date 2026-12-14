@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.preference.PreferenceManager
 import com.memfault.bort.bugreport.StartBugReportConstraint
 import com.memfault.bort.dagger.InjectSet
+import com.memfault.bort.deviceconfig.ConnectLatencyInterceptor
 import com.memfault.bort.diagnostics.BortErrorsDb
 import com.memfault.bort.http.RetrofitInterceptor
 import com.memfault.bort.metrics.BuiltinMetricsStore
@@ -50,11 +51,13 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import dagger.multibindings.IntoSet
 import dagger.multibindings.Multibinds
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import vnd.myandroid.bortappid.CustomLogScrubber
 import java.io.File
+import java.util.concurrent.TimeUnit
 import javax.inject.Qualifier
 import javax.inject.Singleton
 import kotlin.time.toJavaDuration
@@ -579,7 +582,13 @@ abstract class BortAppModule {
             settingsProvider: SettingsProvider,
         ) =
             DeviceConfigUpdateService.create(
-                okHttpClient = okHttpClient,
+                // Ensure we don't use a pooled connection so that we can measure TLS time.
+                // Realistically, given the interval between requests we would not be reusing a connection anyway, but
+                // this ensures that we don't.
+                okHttpClient = okHttpClient.newBuilder()
+                    .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+                    .addInterceptor(ConnectLatencyInterceptor())
+                    .build(),
                 deviceBaseUrl = settingsProvider.httpApiSettings.deviceBaseUrl,
             )
 

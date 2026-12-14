@@ -17,6 +17,9 @@ internal class AggregateMetricFilterTest {
             "disk_wear.vda.bytes_written.mean" to JsonPrimitive(12345L),
             "storage_com.x.y_write_bytes.sum" to JsonPrimitive(2048L),
             "storage_com.x.y_logical_write_bytes.sum" to JsonPrimitive(4096L),
+            "sync_memfault_connect_ms.mean" to JsonPrimitive(350.0),
+            "sync_memfault_upload_bytes.sum" to JsonPrimitive(2097152L),
+            "sync_memfault_upload_duration_ms.sum" to JsonPrimitive(1500L),
         )
         val output = mapOf(
             "random_metric" to JsonPrimitive(4.32),
@@ -26,6 +29,9 @@ internal class AggregateMetricFilterTest {
             "disk_wear.vda.bytes_written" to JsonPrimitive(12345L),
             "storage_com.x.y_write_bytes" to JsonPrimitive(2048L),
             "storage_com.x.y_logical_write_bytes" to JsonPrimitive(4096L),
+            "sync_memfault_connect_ms" to JsonPrimitive(350.0),
+            "sync_memfault_upload_bytes" to JsonPrimitive(2097152L),
+            "sync_memfault_upload_duration_ms" to JsonPrimitive(1500L),
         )
         assertThat(filterAndRenameMetrics(input, internal = false, reportType = Hourly)).isEqualTo(output)
     }

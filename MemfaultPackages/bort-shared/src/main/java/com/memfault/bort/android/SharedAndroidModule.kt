@@ -16,6 +16,7 @@ import android.os.DropBoxManager
 import android.os.Looper
 import androidx.annotation.RequiresApi
 import com.memfault.bort.BasicCommandTimeout
+import com.memfault.bort.Cpu
 import com.memfault.bort.Default
 import com.memfault.bort.IO
 import com.memfault.bort.Main
@@ -25,6 +26,7 @@ import dagger.Module
 import dagger.Provides
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.Dispatchers
+import javax.inject.Singleton
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -57,6 +59,11 @@ class SharedAndroidModule {
     @Provides
     @Default
     fun defaultCoroutineContext(): CoroutineContext = Dispatchers.Default
+
+    @Provides
+    @Singleton
+    @Cpu
+    fun cpuCoroutineContext(): CoroutineContext = createCpuDispatcher()
 
     @Provides
     fun dropBoxManager(application: Application): DropBoxManager? =

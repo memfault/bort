@@ -56,9 +56,6 @@ class LoggingNetworkInterceptor(
             internal = true,
         )
 
-    private val memfaultSyncSuccessOrFailure = Reporting.report()
-        .successOrFailure("sync_memfault")
-
     override val type: InterceptorType = LOGGING
 
     override fun intercept(chain: Interceptor.Chain): Response = logTimeout(metrics) {
@@ -89,8 +86,6 @@ class LoggingNetworkInterceptor(
 
         Logger.v("Received response for $responseUrl in ${decimalFormat.format(delta)} ms")
         if (!obfuscateSensitiveData) Logger.v("""Headers: ${response.headers}""")
-
-        memfaultSyncSuccessOrFailure.record(response.isSuccessful)
 
         if (!response.isSuccessful) {
             val responseCode = response.code

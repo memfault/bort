@@ -98,12 +98,19 @@ class RealB2BClientServer(
      */
     override fun enqueueFile(dropboxTag: String, descriptor: ParcelFileDescriptor) {
         val file = uploadsQueue.createFile(dropboxTag)
+        // Write to a temp file and move it into the queue once complete, so the connection never sends a partial file.
+        val tempFile = File(cacheDir, "${file.name}.tmp")
         ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
-            file.outputStream().use { output ->
+            tempFile.outputStream().use { output ->
                 input.copyTo(output)
             }
-            uploadsQueue.pushOldestFile()
         }
+        if (!tempFile.renameTo(file)) {
+            Logger.w("Failed to enqueue client/server file: ${file.name}")
+            tempFile.deleteSilently()
+            return
+        }
+        uploadsQueue.pushOldestFile()
     }
 
     private fun create(clientServerMode: ClientServerMode) = when (clientServerMode) {
@@ -223,10 +230,16 @@ class ConnectionHandler(
                             channel.writeMessage(SendFileMessage(file, dropboxTag = file.extractDropboxTag()))
                             file.deleteSilently()
                             files.pushOldestFile()
+                        } catch (e: Exception) {
+                            // This ends the connection (triggering a reconnect).
+                            Logger.i("Failed to send client/server file: ${file.name}", e)
+                            throw e
                         } finally {
-                            // If the file still exists, it failed to send: increment its retry count.
+                            // If the file still exists, it failed to send: increment its retry count. This renames or
+                            // deletes the file, so refresh the queue.
                             if (file.exists()) {
                                 files.incrementSendCount(file)
+                                files.pushOldestFile()
                             }
                         }
                     }

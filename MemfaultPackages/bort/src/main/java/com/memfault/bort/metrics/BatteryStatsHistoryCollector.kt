@@ -1,5 +1,6 @@
 package com.memfault.bort.metrics
 
+import com.memfault.bort.Cpu
 import com.memfault.bort.IO
 import com.memfault.bort.TemporaryFileFactory
 import com.memfault.bort.android.DeviceFeatures
@@ -62,6 +63,7 @@ class BatteryStatsHistoryCollector @Inject constructor(
     private val bortErrors: BortErrors,
     private val deviceFeatures: DeviceFeatures,
     @IO private val ioCoroutineContext: CoroutineContext,
+    @Cpu private val cpuCoroutineContext: CoroutineContext,
 ) {
     suspend fun collect(
         collectionTime: CombinedTime,
@@ -100,7 +102,7 @@ class BatteryStatsHistoryCollector @Inject constructor(
 
             if (settings.useHighResTelemetry) {
                 val parser = BatteryStatsHistoryParser(batteryStatsFile, bortErrors, deviceFeatures)
-                return parser.parseToCustomMetrics()
+                return withContext(cpuCoroutineContext) { parser.parseToCustomMetrics() }
             } else {
                 preventDeletion()
                 return BatteryStatsResult(
@@ -162,7 +164,7 @@ class BatteryStatsHistoryCollector @Inject constructor(
     private suspend fun runAndParseBatteryStats(
         batteryStatsFile: File,
         historyStart: Long,
-    ): BatteryStatsReport =
+    ): BatteryStatsReport {
         withContext(ioCoroutineContext) {
             batteryStatsFile.outputStream().use {
                 runBatteryStats.runBatteryStats(
@@ -171,10 +173,11 @@ class BatteryStatsHistoryCollector @Inject constructor(
                     settings.commandTimeout,
                 )
             }
-            batteryStatsFile.inputStream().use {
-                return@withContext BatteryStatsParser(it).parse()
-            }
         }
+        return withContext(cpuCoroutineContext) {
+            batteryStatsFile.inputStream().use { BatteryStatsParser(it).parse() }
+        }
+    }
 }
 
 private val LIMIT_GRACE_MARGIN = 10.seconds

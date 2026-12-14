@@ -41,6 +41,31 @@ class LogcatParserTest {
     }
 
     @Test
+    fun timestampsAcrossSecondsAndOffsets() = runTest {
+        assertThat(
+            LogcatParser(
+                flowOf(
+                    "2021-01-18 12:34:02.168273087 +0000  9008  9009 I Tag: first parse of this second",
+                    "2021-01-18 12:34:02.999999999 +0000  9008  9009 I Tag: same second",
+                    "2021-01-18 12:34:02.5 +0000  9008  9009 I Tag: same second, short fraction",
+                    "2021-01-18 12:34:03.000000001 +0000  9008  9009 I Tag: next second",
+                    "2021-01-18 12:34:03.000000002 +0100  9008  9009 I Tag: same digits, other offset",
+                    "2021-01-19 12:34:03.000000003 +0100  9008  9009 I Tag: next day",
+                ),
+                COMMAND,
+                ::dummyUidParser,
+            ).parse().toList().map { it.logTime },
+        ).containsExactly(
+            Instant.ofEpochSecond(1610973242, 168273087),
+            Instant.ofEpochSecond(1610973242, 999999999),
+            Instant.ofEpochSecond(1610973242, 500000000),
+            Instant.ofEpochSecond(1610973243, 1),
+            Instant.ofEpochSecond(1610973243 - 3600, 2),
+            Instant.ofEpochSecond(1610973243 - 3600 + 86400, 3),
+        )
+    }
+
+    @Test
     fun uidDecoding() = runTest {
         assertThat(
             LogcatParser(

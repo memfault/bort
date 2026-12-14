@@ -47,7 +47,7 @@ class DropBoxEntryAddedReceiver @Inject constructor(
             application.registerReceiver(this, IntentFilter(DropBoxManager.ACTION_DROPBOX_ENTRY_ADDED))
             registered = true
         }
-        if (devMode.isEnabled()) {
+        if (devMode.isEnabled() && bortEnabledProvider.isEnabled()) {
             // Dev Mode: process any new dropbox entries right away after Bort starts.
             enqueueOneTimeDropBoxQueryTask(application)
         }

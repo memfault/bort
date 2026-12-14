@@ -24,6 +24,7 @@ import com.memfault.bort.settings.Resolution
 import com.memfault.bort.test.util.TestTemporaryFileFactory
 import com.memfault.bort.time.CombinedTime
 import com.memfault.bort.time.boxed
+import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -169,14 +170,14 @@ internal class MarFileWriterTest {
     }
 
     @Test
-    fun mergeToMultipleFiles() {
+    fun mergeToMultipleFiles() = runTest {
         val settings: HttpApiSettings = object : FakeHttpApiSettings() {
             override val projectKey: String get() = "key"
             override val zipCompressionLevel: Int = 4
             override val maxMarFileSizeBytes: Int get() = 3000 + MAR_SIZE_TOLERANCE_BYTES
         }
         val temp: TemporaryFileFactory = TestTemporaryFileFactory
-        val writer = MarFileWriter(settings, temp, { 4 })
+        val writer = MarFileWriter(settings, temp, { 4 }, testScheduler)
 
         // file size: 1290
         val manifest1 = heartbeat(timeMs = 123456789)

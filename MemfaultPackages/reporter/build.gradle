@@ -21,8 +21,17 @@ android {
     }
 
     buildTypes {
+        debug {
+            // R8 runs on debug builds too, so that the end-to-end tests exercise the shipped config.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('proguard-common.pro'), 'proguard-rules.pro'
+        }
+
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('proguard-common.pro'), 'proguard-rules.pro'
         }
     }
 

@@ -5,9 +5,12 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 import android.util.Log;
 import com.memfault.bort.internal.ILogger;
+import java.io.IOException;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -40,12 +43,24 @@ public class RemoteMetricsService {
       Uri.parse("content://" + AUTHORITY_CUSTOM_METRIC + "/finish-report");
   public static final String KEY_CUSTOM_METRIC = "custom_metric";
 
+  public static final Uri URI_CUSTOM_DATA_RECORDING =
+      Uri.parse("content://" + AUTHORITY_CUSTOM_METRIC);
+  public static final String METHOD_ADD_CUSTOM_DATA_RECORDING = "add-custom-data-recording";
+  public static final String KEY_CDR_FILE_DESCRIPTOR = "cdr_file_descriptor";
+  public static final String KEY_CDR_FILE_NAME = "cdr_file_name";
+  public static final String KEY_CDR_REASON = "cdr_reason";
+  public static final String KEY_CDR_MIME_TYPES = "cdr_mime_types";
+  public static final String KEY_CDR_START_TIME_MS = "cdr_start_time_ms";
+  public static final String KEY_CDR_DURATION_MS = "cdr_duration_ms";
+  public static final String KEY_CDR_RESULT = "cdr_result";
+
   /** VisibleForTesting. */
   @SuppressLint("StaticFieldLeak")
   public static Context staticContext = null;
 
   private final Context context;
   private final ExecutorService executorService;
+  private ExecutorService customDataRecordingExecutorService;
 
   private RemoteMetricsService(Context context, ExecutorService executorService) {
     this.context = context;
@@ -245,8 +260,109 @@ public class RemoteMetricsService {
     }, executorService);
   }
 
+  /**
+   * Send the CustomDataRecording to Bort, which enqueues it for upload.
+   */
+  public CompletableFuture<CustomDataRecordingResult> addCustomDataRecording(
+      CustomDataRecording recording) {
+    Context context = getContext();
+    if (context == null) {
+      android.util.Log.w(TAG, "No context to send custom data recording: " + recording);
+      return CompletableFuture.completedFuture(CustomDataRecordingResult.ERROR);
+    }
+
+    String errorMessage = recording.validate();
+    if (errorMessage != null) {
+      android.util.Log.w(TAG, errorMessage);
+      return CompletableFuture.completedFuture(CustomDataRecordingResult.INVALID_ARGUMENTS);
+    }
+
+    return submitCustomDataRecording(context, recording);
+  }
+
+  /**
+   * Copying a custom data recording into Bort can take a while, so it runs on its own thread,
+   * never on the caller's thread or on the one recording metrics.
+   */
+  private synchronized CompletableFuture<CustomDataRecordingResult> submitCustomDataRecording(
+      Context context, CustomDataRecording recording) {
+    if (executorService.isShutdown()) {
+      android.util.Log.w(TAG, "Already shut down, not sending: " + recording);
+      return CompletableFuture.completedFuture(CustomDataRecordingResult.ERROR);
+    }
+    if (customDataRecordingExecutorService == null) {
+      customDataRecordingExecutorService =
+          Executors.newSingleThreadExecutor(Executors.defaultThreadFactory());
+    }
+    return CompletableFuture.supplyAsync(
+        () -> sendCustomDataRecording(context, recording),
+        customDataRecordingExecutorService);
+  }
+
+  private CustomDataRecordingResult sendCustomDataRecording(Context context,
+      CustomDataRecording recording) {
+    ParcelFileDescriptor fileDescriptor = recording.fileDescriptor;
+    boolean ownsFileDescriptor = false;
+    try {
+      if (fileDescriptor == null) {
+        fileDescriptor =
+            ParcelFileDescriptor.open(recording.file, ParcelFileDescriptor.MODE_READ_ONLY);
+        ownsFileDescriptor = true;
+      }
+    } catch (IOException e) {
+      android.util.Log.w(TAG, "Error opening custom data recording: " + recording, e);
+      return CustomDataRecordingResult.INVALID_ARGUMENTS;
+    }
+
+    try {
+      Bundle extras = new Bundle();
+      extras.putParcelable(KEY_CDR_FILE_DESCRIPTOR, fileDescriptor);
+      extras.putString(KEY_CDR_FILE_NAME, recording.fileName);
+      extras.putString(KEY_CDR_REASON, recording.reason);
+      extras.putStringArray(KEY_CDR_MIME_TYPES, recording.mimeTypes.toArray(new String[0]));
+      extras.putLong(KEY_CDR_START_TIME_MS, recording.startTimeMs);
+      extras.putLong(KEY_CDR_DURATION_MS, recording.durationMs);
+
+      ContentResolver contentResolver = context.getContentResolver();
+      if (contentResolver == null) {
+        return CustomDataRecordingResult.ERROR;
+      }
+      Bundle result = contentResolver.call(URI_CUSTOM_DATA_RECORDING,
+          METHOD_ADD_CUSTOM_DATA_RECORDING, null, extras);
+      if (result == null) {
+        android.util.Log.w(TAG, "Bort does not support custom data recordings: " + recording);
+        return CustomDataRecordingResult.BORT_UNAVAILABLE;
+      }
+      return CustomDataRecordingResult.fromName(result.getString(KEY_CDR_RESULT));
+    } catch (IllegalArgumentException e) {
+      // Thrown by ContentResolver.call when no provider is registered for the authority.
+      android.util.Log.w(TAG, "Bort is not available to send custom data recording: " + recording,
+          e);
+      return CustomDataRecordingResult.BORT_UNAVAILABLE;
+    } catch (Exception e) {
+      android.util.Log.w(TAG, "Error sending custom data recording: " + recording, e);
+      return CustomDataRecordingResult.ERROR;
+    } finally {
+      if (ownsFileDescriptor) {
+        try {
+          fileDescriptor.close();
+        } catch (IOException e) {
+          android.util.Log.w(TAG, "Error closing custom data recording: " + recording, e);
+        }
+      }
+    }
+  }
+
+  /**
+   * Shuts down the executors. No more metrics or custom data recordings will be sent.
+   */
   public void shutdown() {
     executorService.shutdown();
+    synchronized (this) {
+      if (customDataRecordingExecutorService != null) {
+        customDataRecordingExecutorService.shutdown();
+      }
+    }
   }
 
   /**

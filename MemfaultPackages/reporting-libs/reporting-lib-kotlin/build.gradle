@@ -56,12 +56,13 @@ tasks.withType(GenerateModuleMetadata.class).configureEach {
     enabled = false
 }
 
+// Central Portal user token, generated at https://central.sonatype.com/usertoken.
 def getRepositoryUsername() {
-    return hasProperty('NEXUS_USERNAME') ? NEXUS_USERNAME : ""
+    return hasProperty('MAVEN_CENTRAL_TOKEN_USERNAME') ? MAVEN_CENTRAL_TOKEN_USERNAME : ""
 }
 
 def getRepositoryPassword() {
-    return hasProperty('NEXUS_PASSWORD') ? NEXUS_PASSWORD : ""
+    return hasProperty('MAVEN_CENTRAL_TOKEN_PASSWORD') ? MAVEN_CENTRAL_TOKEN_PASSWORD : ""
 }
 
 afterEvaluate {
@@ -70,7 +71,7 @@ afterEvaluate {
             release(MavenPublication) {
                 groupId = 'com.memfault.bort'
                 artifactId = 'reporting-lib'
-                version = '1.6.0'
+                version = '1.7.0'
 
                 from components.release
 
@@ -111,8 +112,11 @@ afterEvaluate {
         }
         repositories {
             maven {
-                def releasesRepoUrl = "https://oss.sonatype.org/service/local/staging/deploy/maven2/"
-                def snapshotsRepoUrl = "https://oss.sonatype.org/content/repositories/snapshots/"
+                // Central Portal's OSSRH Staging API compatibility endpoint. After uploading, the
+                // staging repository must be transferred to the Portal manually: see
+                // _internal/DEVELOPMENT.md and https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/
+                def releasesRepoUrl = "https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/"
+                def snapshotsRepoUrl = "https://central.sonatype.com/repository/maven-snapshots/"
                 url = version.endsWith('SNAPSHOT') ? snapshotsRepoUrl : releasesRepoUrl
                 credentials {
                     username getRepositoryUsername()

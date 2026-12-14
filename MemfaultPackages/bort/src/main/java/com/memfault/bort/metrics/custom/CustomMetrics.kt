@@ -33,6 +33,8 @@ import com.memfault.bort.settings.HighResMetricsEnabled
 import com.memfault.bort.settings.shouldCollect
 import com.memfault.bort.tokenbucket.SessionMetrics
 import com.memfault.bort.tokenbucket.TokenBucketStore
+import com.memfault.bort.uploader.SYNC_MEMFAULT_FAILURE_METRIC
+import com.memfault.bort.uploader.SYNC_MEMFAULT_SUCCESSFUL_METRIC
 import com.squareup.anvil.annotations.ContributesBinding
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.sync.Mutex
@@ -90,8 +92,8 @@ private const val BATCHED = 1L
 private const val MAX_BATCHED_METRICS = 500
 
 private val SYNC_METRICS = setOf(
-    "sync_memfault_failure",
-    "sync_memfault_successful",
+    SYNC_MEMFAULT_FAILURE_METRIC,
+    SYNC_MEMFAULT_SUCCESSFUL_METRIC,
     "sync_failure",
     "sync_successful",
 )

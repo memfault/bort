@@ -17,7 +17,7 @@ import org.junit.Test
 
 class DumpsterClientTest {
     private val processExecutor: ProcessExecutor = mockk {
-        coEvery<String?> { execute(any(), any()) } answers { null }
+        coEvery<String?> { execute(any(), any(), any()) } answers { null }
     }
 
     @Test
@@ -83,6 +83,28 @@ class DumpsterClientTest {
         verify {
             service.runBasicCommand(any(), any())
         }
+    }
+
+    @Test
+    fun getpropFailedWithEmptyOutput() = runTest {
+        val service = mockk<IDumpster> {
+            every { version } returns 1
+            every { runBasicCommand(any(), any()) } answers {
+                val listener: IDumpsterBasicCommandListener = secondArg()
+                launch {
+                    listener.onFinished(-1, "")
+                }
+                Unit
+            }
+        }
+        val client = DumpsterClient(
+            serviceProvider = object : DumpsterServiceProvider {
+                override fun get(logIfMissing: Boolean): IDumpster = service
+            },
+            basicCommandTimeout = 5000,
+            processExecutor = processExecutor,
+        )
+        assertThat(client.getprop()).isNull()
     }
 
     @Test
