@@ -94,6 +94,9 @@ annotation class ContinuousLogFile
 @Qualifier
 annotation class SessionMetrics
 
+@Qualifier
+annotation class CustomDataRecordings
+
 interface TokenBucketStore {
     fun handleLinuxReboot(previousUptime: Duration)
 
@@ -102,6 +105,11 @@ interface TokenBucketStore {
      * a single key / bucket in the store.
      */
     fun takeSimple(key: String = "_", n: Int = 1, tag: String): Boolean
+
+    /**
+     * Whether [takeSimple] would currently succeed, without changing the store or recording metrics.
+     */
+    fun canTakeSimple(key: String = "_", n: Int = 1): Boolean
 
     /**
      * For testing purposes: resets all token buckets.
@@ -187,6 +195,16 @@ class RealTokenBucketStore(
         if (!allowed) Logger.d("Rate-limit applied: $key/$tag")
         return allowed
     }
+
+    override fun canTakeSimple(key: String, n: Int): Boolean = devMode.isEnabled() ||
+        lock.withLock {
+            // TokenBucketMap works on its own copies of the buckets, and is discarded without being written.
+            TokenBucketMap(
+                initialMap = readMap(),
+                maxBuckets = getMaxBuckets(),
+                tokenBucketFactory = getTokenBucketFactory(),
+            ).upsertBucket(key)?.canTake(n) ?: false
+        }
 
     companion object {
         // Rough time taken to boot (to ensure that we keep feed tokens in case of a boot loop).

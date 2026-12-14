@@ -49,18 +49,29 @@ android {
     buildTypes {
         debug {
             signingConfig signingConfigs.release
+            // R8 runs on debug builds too, so that the end-to-end tests exercise the shipped config.
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('proguard-common.pro'), 'proguard-rules.pro'
         }
 
         release {
             signingConfig signingConfigs.release
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), rootProject.file('proguard-common.pro'), 'proguard-rules.pro'
         }
     }
 
     androidComponents {
         beforeVariants(selector().withBuildType("release")) { variantBuilder ->
             variantBuilder.enableUnitTest = false
+        }
+
+        onVariants(selector().all()) { variant ->
+            if (bortProperty("BORT_LITE") == "true") {
+                variant.sources.manifests.addStaticManifestFile("src/bortLite/AndroidManifest.xml")
+            }
         }
     }
 }

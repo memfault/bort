@@ -17,6 +17,16 @@ currently does not attempt to adhere to [Semantic Versioning](https://semver.org
 
 ### Fixed
 
+## [1.7.0] - 2026-12-09
+
+### Added
+
+- Added `addCustomDataRecording()` to `Reporting`, `ReportingClient` (Kotlin) and `Reporting`
+  (Java), to upload a file or a `ParcelFileDescriptor` to Memfault as a Custom Data Recording. It
+  returns a `CompletableFuture<CustomDataRecordingResult>` that completes once Bort has accepted or
+  rejected the recording. The copy always runs on its own background thread, and a pipe must deliver
+  all of its data within 1 minute. Requires a Bort version that supports custom data recordings.
+
 ## [1.6.0] - 2024-11-20
 
 ### Added

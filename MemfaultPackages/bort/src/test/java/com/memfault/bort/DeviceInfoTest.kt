@@ -13,6 +13,7 @@ val fakeGetBuildFingerprint = { TEST_BUILD_FINGERPRINT }
 class DeviceInfoFromSettingsAndProperties {
     private var settings = deviceInfoParams(AndroidBuildFormat.SYSTEM_PROPERTY_ONLY)
     private val context: Context = mockk()
+    private val noBuildSerial = { null }
     private val fallbackAndroidId = { "fallback" }
 
     private fun deviceInfoParams(buildFormat: AndroidBuildFormat) = DeviceInfoParams(
@@ -33,6 +34,7 @@ class DeviceInfoFromSettingsAndProperties {
             settings,
             props,
             context,
+            getBuildSerial = noBuildSerial,
             getFallbackAndroidId = fallbackAndroidId,
         )
         assertThat(deviceInfo.deviceSerial).isEqualTo("SERIAL")
@@ -49,6 +51,7 @@ class DeviceInfoFromSettingsAndProperties {
             settings.copy(overriddenSerialNumber = "OVERRIDE"),
             props,
             context,
+            getBuildSerial = noBuildSerial,
             getFallbackAndroidId = fallbackAndroidId,
         )
         assertThat(deviceInfo.deviceSerial).isEqualTo("OVERRIDE")
@@ -65,6 +68,7 @@ class DeviceInfoFromSettingsAndProperties {
             settings,
             props,
             context,
+            getBuildSerial = noBuildSerial,
             getFallbackAndroidId = fallbackAndroidId,
         )
         assertThat(deviceInfo.softwareVersion).isEqualTo("123")
@@ -78,6 +82,7 @@ class DeviceInfoFromSettingsAndProperties {
             mapOf(),
             context,
             getBuildFingerprint = fakeGetBuildFingerprint,
+            getBuildSerial = noBuildSerial,
             getFallbackAndroidId = fallbackAndroidId,
         )
         assertThat(deviceInfo.softwareVersion).isEqualTo(TEST_BUILD_FINGERPRINT)
@@ -94,6 +99,7 @@ class DeviceInfoFromSettingsAndProperties {
             props,
             context,
             getBuildFingerprint = fakeGetBuildFingerprint,
+            getBuildSerial = noBuildSerial,
             getFallbackAndroidId = fallbackAndroidId,
         )
         assertThat(deviceInfo.softwareVersion).isEqualTo("$TEST_BUILD_FINGERPRINT::123")
@@ -105,11 +111,38 @@ class DeviceInfoFromSettingsAndProperties {
             settings,
             mapOf(),
             context,
+            getBuildSerial = noBuildSerial,
             getFallbackAndroidId = fallbackAndroidId,
         )
         assertThat(deviceInfo.deviceSerial).isEqualTo("fallback")
         assertThat(deviceInfo.hardwareVersion).isEqualTo("unknown")
         assertThat(deviceInfo.softwareVersion).isEqualTo("unknown")
+    }
+
+    private fun serialWith(props: Map<String, String>, buildSerial: String?) =
+        DeviceInfo.fromSettingsAndSystemProperties(
+            settings,
+            props,
+            context,
+            getBuildSerial = { buildSerial },
+            getFallbackAndroidId = fallbackAndroidId,
+        ).deviceSerial
+
+    @Test
+    fun buildSerialUsedWhenPropertyMissing() {
+        assertThat(serialWith(mapOf(), "BUILD-SERIAL")).isEqualTo("BUILD-SERIAL")
+    }
+
+    @Test
+    fun propertyPreferredOverBuildSerial() {
+        assertThat(serialWith(mapOf("ro.serialno" to "SERIAL"), "BUILD-SERIAL")).isEqualTo("SERIAL")
+    }
+
+    @Test
+    fun androidIdUsedWhenBuildSerialUnavailable() {
+        assertThat(serialWith(mapOf(), "unknown")).isEqualTo("fallback")
+        assertThat(serialWith(mapOf(), "")).isEqualTo("fallback")
+        assertThat(serialWith(mapOf(), null)).isEqualTo("fallback")
     }
 }
 

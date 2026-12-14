@@ -15,6 +15,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
 import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoField
+import java.util.regex.Pattern
 
 /**
  * After running logcat, Bort will need to pull out the timestamp of the last log line.
@@ -114,24 +115,23 @@ class LogcatParser(
         }
     }
 
-    private fun parseLine(line: String, timeFormatter: DateTimeFormatter): LogcatLine =
-        LINE_REGEX.matchEntire(line)?.let { result ->
-            val time = result.groups.get(TIME_GROUP)?.value?.let {
-                val time = try {
-                    ZonedDateTime.parse(it, timeFormatter).toInstant()
-                } catch (e: DateTimeParseException) {
-                    null
-                }
-                time
-            }
+    /**
+     * Reused for every line: on Android each new Matcher allocates native (ICU) memory that is only freed when it is
+     * garbage collected, so [Regex.matchEntire] per line churns through a lot of native heap.
+     */
+    private val lineMatcher = LINE_REGEX.matcher("")
 
-            val uid = result.groups.get(UID_GROUP)?.value?.let { parseUid(it) }
+    private fun parseLine(line: String, timeFormatter: DateTimeFormatter): LogcatLine =
+        lineMatcher.reset(line).takeIf { it.matches() }?.let { result ->
+            val time = result.group(TIME_GROUP)?.let { parseTime(it, timeFormatter) }
+
+            val uid = result.group(UID_GROUP)?.let { parseUid(it) }
             // Note: named groups can't contain other named groups, that's why this one is not named:
             //  java.util.regex.PatternSyntaxException: named capturing group is missing trailing '>' near index 6
-            val upToTag = result.groups.get(UP_TO_TAG_GROUP)?.value
-            val msg = result.groups.get(MSG_GROUP)?.value
-            val tag = result.groups.get(TAG_GROUP)?.value
-            val priority = result.groups.get(PRIORITY_GROUP)?.value?.let { LogcatPriority.getByCliValue(it) }
+            val upToTag = result.group(UP_TO_TAG_GROUP)
+            val msg = result.group(MSG_GROUP)
+            val tag = result.group(TAG_GROUP)
+            val priority = result.group(PRIORITY_GROUP)?.let { LogcatPriority.getByCliValue(it) }
             LogcatLine(
                 logTime = time,
                 uid = uid,
@@ -142,6 +142,53 @@ class LogcatParser(
                 priority = priority,
             )
         } ?: parseSeparator(line)
+
+    /**
+     * Consecutive lines almost always share the same second, so the epoch second of the last full parse is reused
+     * when the "yyyy-MM-dd HH:mm:ss" prefix and the offset match it, and only the fraction is parsed.
+     */
+    private fun parseTime(text: String, timeFormatter: DateTimeFormatter): Instant? {
+        val fractionEnd = text.indexOf(' ', startIndex = SECONDS_PREFIX_LENGTH)
+        val cached = cachedTime
+        if (cached != null &&
+            fractionEnd > SECONDS_PREFIX_LENGTH + 1 &&
+            text[SECONDS_PREFIX_LENGTH] == '.' &&
+            text.regionMatches(0, cached.text, 0, SECONDS_PREFIX_LENGTH) &&
+            text.length - fractionEnd == cached.text.length - cached.fractionEnd &&
+            text.regionMatches(fractionEnd, cached.text, cached.fractionEnd, text.length - fractionEnd)
+        ) {
+            parseNanos(text, SECONDS_PREFIX_LENGTH + 1, fractionEnd)?.let { nanos ->
+                return Instant.ofEpochSecond(cached.epochSecond, nanos)
+            }
+        }
+
+        val instant = try {
+            ZonedDateTime.parse(text, timeFormatter).toInstant()
+        } catch (e: DateTimeParseException) {
+            return null
+        }
+        if (fractionEnd > 0) {
+            cachedTime = CachedTime(text = text, fractionEnd = fractionEnd, epochSecond = instant.epochSecond)
+        }
+        return instant
+    }
+
+    private fun parseNanos(text: String, start: Int, end: Int): Long? {
+        val digits = end - start
+        if (digits > NANO_DIGITS) return null
+        var nanos = 0L
+        for (i in start until end) {
+            val digit = text[i] - '0'
+            if (digit !in 0..9) return null
+            nanos = nanos * 10 + digit
+        }
+        repeat(NANO_DIGITS - digits) { nanos *= 10 }
+        return nanos
+    }
+
+    private class CachedTime(val text: String, val fractionEnd: Int, val epochSecond: Long)
+
+    private var cachedTime: CachedTime? = null
 
     private fun parseUid(uid: String): Int? =
         uid.toIntOrNull() ?: uidCache.computeIfAbsent(uid) {
@@ -154,12 +201,15 @@ class LogcatParser(
 fun Flow<String>.toLogcatLines(command: LogcatCommand): Flow<LogcatLine> =
     LogcatParser(this, command).parse()
 
-private val LINE_REGEX = Regex(
+private val LINE_REGEX = Pattern.compile(
     """^(([0-9]+-[0-9]+-[0-9]+ [0-9]+:[0-9]+:[0-9]+\.[0-9]+ \+[0-9]+)""" +
         """\s+([a-zA-Z_\-0-9]+)""" +
         """\s+[^:]+\s+([EWIDVFS])\s+(.+?)?\s*:""" + // everything up to tag:
         """\s+)(.*)$""",
 )
+
+private const val SECONDS_PREFIX_LENGTH = "yyyy-MM-dd HH:mm:ss".length
+private const val NANO_DIGITS = 9
 
 private const val UP_TO_TAG_GROUP = 1
 private const val TIME_GROUP = 2

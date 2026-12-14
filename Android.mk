@@ -12,7 +12,7 @@ endif
 ifeq ($(shell test $(PLATFORM_SDK_VERSION) -lt 26 && echo true), true)
 	BORT_SEPOLICY_CANARY_DEPS := sepolicy service_contexts
 else ifeq ($(shell test $(PLATFORM_SDK_VERSION) -lt 28 && echo true), true)
-	BORT_SEPOLICY_CANARY_DEPS := selinux_policy nonplat_seapp_contexts
+	BORT_SEPOLICY_CANARY_DEPS := selinux_policy nonplat_seapp_contexts plat_service_contexts
 else
 	BORT_SEPOLICY_CANARY_DEPS := selinux_policy
 endif

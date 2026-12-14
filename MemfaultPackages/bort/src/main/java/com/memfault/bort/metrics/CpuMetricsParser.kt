@@ -5,6 +5,8 @@ import com.memfault.bort.metrics.CpuUsage.Companion.totalTicks
 import com.memfault.bort.parsers.PackageManagerReport
 import com.memfault.bort.shared.Logger
 import kotlinx.serialization.Serializable
+import java.util.regex.Matcher
+import java.util.regex.Pattern
 import javax.inject.Inject
 
 class CpuMetricsParser @Inject constructor(
@@ -51,8 +53,13 @@ class CpuMetricsParser @Inject constructor(
     }
 
     private fun parseProcPidStatOutput(procPidStatOutput: String): Map<String, ProcessUsage> =
-        PROC_PID_STAT_REGEX.findAll(procPidStatOutput).mapNotNull { matchResult ->
-            val (uidStr, cmdline, pidStr, comm, _, utimeStr, stimeStr) = matchResult.destructured
+        PROC_PID_STAT_REGEX.findAllReusingMatcher(procPidStatOutput).mapNotNull { groups ->
+            val uidStr = groups[0]
+            val cmdline = groups[1]
+            val pidStr = groups[2]
+            val comm = groups[3]
+            val utimeStr = groups[5]
+            val stimeStr = groups[6]
             val name = cmdline.substringAfterLast('/').ifEmpty { comm }
             ProcessUsage(
                 processName = sanitizeProcessName(name),
@@ -67,8 +74,12 @@ class CpuMetricsParser @Inject constructor(
         procPidStatOutput: String,
         packageManagerReport: PackageManagerReport,
     ): Map<String, ProcessUsage> =
-        PROC_PID_STAT_LEGACY_REGEX.findAll(procPidStatOutput).mapNotNull { matchResult ->
-            val (uidStr, pidStr, comm, _, utimeStr, stimeStr) = matchResult.destructured
+        PROC_PID_STAT_LEGACY_REGEX.findAllReusingMatcher(procPidStatOutput).mapNotNull { groups ->
+            val uidStr = groups[0]
+            val pidStr = groups[1]
+            val comm = groups[2]
+            val utimeStr = groups[4]
+            val stimeStr = groups[5]
             val uid = uidStr.toInt()
             val processName = packageManagerReport.findByUid(uid).firstOrNull()?.id ?: comm
             ProcessUsage(
@@ -118,11 +129,28 @@ class CpuMetricsParser @Inject constructor(
         private val POS_IRQ = 5
         private val POS_SOFTIRQ = 6
 
-        private val PROC_PID_STAT_REGEX =
-            """(\d+)\t(\S*)[ \t]+(\d+)[ \t]+\((.*?)\)[ \t]+(\S+)(?:[ \t]+\S+){10}[ \t]+(\d+)[ \t]+(\d+)""".toRegex()
+        private val PROC_PID_STAT_REGEX: Pattern =
+            Pattern.compile(
+                """(\d+)\t(\S*)[ \t]+(\d+)[ \t]+\((.*?)\)[ \t]+(\S+)(?:[ \t]+\S+){10}[ \t]+(\d+)[ \t]+(\d+)""",
+            )
 
-        private val PROC_PID_STAT_LEGACY_REGEX =
-            """(\d+)\s+(\d+)\s+\((.*?)\)\s+(\S+)(?:\s+\S+){10}\s+(\d+)\s+(\d+)""".toRegex()
+        private val PROC_PID_STAT_LEGACY_REGEX: Pattern =
+            Pattern.compile("""(\d+)\s+(\d+)\s+\((.*?)\)\s+(\S+)(?:\s+\S+){10}\s+(\d+)\s+(\d+)""")
+
+        /**
+         * Same as [Regex.findAll], but uses a single [Matcher] for the whole input. On Android, every new [Matcher]
+         * copies the entire input into native memory, which is only freed when the [Matcher] is garbage collected.
+         * [Regex.findAll] creates a new [Matcher] per match, so for the whole /proc/<pid>/stat output it allocated
+         * (number of processes * output size) of native memory on each collection.
+         */
+        private fun Pattern.findAllReusingMatcher(input: String): List<List<String>> {
+            val matcher = matcher(input)
+            return buildList {
+                while (matcher.find()) {
+                    add((1..matcher.groupCount()).map { matcher.group(it) ?: "" })
+                }
+            }
+        }
     }
 }
 
@@ -160,7 +188,7 @@ data class ProcessUsage(
  *
  *  A CPU tick represents one cycle of CPU time, incrementing monotonically.
  *
- *  Ticks can be classified as active (user, system) or idle (idle, iowait, irq, etc.).
+ *  Ticks can be classified as active (user, nice, system, irq, softirq) or idle (idle, iowait).
  *  CPU utilization at any moment can be computed as the ratio of active ticks
  *  to total ticks over a time interval.
  */
@@ -185,7 +213,7 @@ data class CpuUsage(
                 Logger.i("totalTicks <= 0")
                 return null
             }
-            return (totalTicks - ticksIdle) * 100 / totalTicks
+            return (totalTicks - ticksIdle - ticksIoWait) * 100 / totalTicks
         }
         val EMPTY = CpuUsage(0, 0, 0, 0, 0, 0, 0, emptyMap(), "")
     }

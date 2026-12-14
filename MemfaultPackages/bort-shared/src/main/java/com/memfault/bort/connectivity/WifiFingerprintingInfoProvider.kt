@@ -5,6 +5,7 @@ import com.memfault.bort.process.ProcessExecutor
 import java.io.InputStream
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.seconds
 
 @Singleton
 class WifiFingerprintingInfoProvider @Inject constructor(
@@ -12,6 +13,8 @@ class WifiFingerprintingInfoProvider @Inject constructor(
 ) {
     suspend fun getWifiFingerprintingInfo(): WifiFingerprintingInfo? = processExecutor.execute(
         DUMPSYS_WIFI_COMMAND,
+        // dumpsys wifi can hang, which would block connectivity metrics collection.
+        timeout = DUMPSYS_WIFI_TIMEOUT,
     ) { inputStream ->
         parseFingerprintingInfoFromDumpsys(inputStream)
     }
@@ -21,6 +24,8 @@ class WifiFingerprintingInfoProvider @Inject constructor(
         private const val LAST_NETWORK_ID_PREFIX = "mLastNetworkId "
         private val WIFI_BSSID_REGEX = Regex("^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
         private val WIFI_NETWORK_ID_REGEX = Regex("^-?\\d+$")
+
+        private val DUMPSYS_WIFI_TIMEOUT = 10.seconds
 
         private val DUMPSYS_WIFI_COMMAND = listOf(
             "dumpsys",

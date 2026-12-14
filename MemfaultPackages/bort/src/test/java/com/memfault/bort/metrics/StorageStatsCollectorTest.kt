@@ -32,7 +32,7 @@ class StorageStatsCollectorTest {
         }
     }
     private val processExecutor = mockk<ProcessExecutor> {
-        coEvery<String?> { execute(any(), any()) } answers { null }
+        coEvery<String?> { execute(any(), any(), any()) } answers { null }
     }
     private val dumpsterClient = DumpsterClient(
         serviceProvider = object : DumpsterServiceProvider {

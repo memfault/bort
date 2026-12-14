@@ -12,6 +12,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.memfault.intent.action.LOG_METRIC"/>
+                <action android:name="com.memfault.intent.action.ADD_CDR"/>
             </intent-filter>
         </receiver>
     </application>

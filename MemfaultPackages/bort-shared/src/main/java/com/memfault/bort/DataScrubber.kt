@@ -68,6 +68,7 @@ object EmailScrubbingRule :
             ")" +
             "[a-z]{2,})", // TLD: 2+ letters only for now
         listOf("EMAIL" to EMAIL_REGEX_GROUP),
+        requiredSubstrings = listOf("@"),
     )
 
 private const val USERNAME_REGEX_GROUP = 2
@@ -88,18 +89,28 @@ object CredentialScrubbingRule :
             "USERNAME" to USERNAME_REGEX_GROUP,
             "PASSWORD" to PASSWORD_REGEX_GROUP,
         ),
+        requiredSubstrings = listOf("username", "login", "u:"),
     )
 
 /**
  * Regex-based cleaner, takes a regex and a list of group names that will be cleaned
  * by replacing their content with {{NAME}}
+ *
+ * @param requiredSubstrings if not empty, any match of [regex] contains at least one of these. Lines without any
+ * of them skip the regex, which is far more expensive than the substring search.
  */
 class RegexLineCleaner(
     private val regex: String,
     private val groups: List<Pair<String, Int>>,
+    private val requiredSubstrings: List<String> = emptyList(),
 ) : LineScrubbingCleaner {
     private val matcher: Regex by lazy { regex.toRegex() }
-    override fun clean(line: String): String = matcher.find(line)?.let {
+    override fun clean(line: String): String {
+        if (requiredSubstrings.isNotEmpty() && requiredSubstrings.none { it in line }) return line
+        return replaceGroups(line)
+    }
+
+    private fun replaceGroups(line: String): String = matcher.find(line)?.let {
         val transformed = StringBuilder(line)
         groups.fold(0) { adjustedPos, (groupName, groupIdx) ->
             val replacement = "{{$groupName}}"

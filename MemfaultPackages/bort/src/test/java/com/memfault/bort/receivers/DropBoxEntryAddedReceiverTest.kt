@@ -10,6 +10,7 @@ import com.memfault.bort.dropbox.ProcessedEntryCursorProvider
 import com.memfault.bort.dropbox.enqueueOneTimeDropBoxQueryTask
 import com.memfault.bort.metrics.BuiltinMetricsStore
 import com.memfault.bort.metrics.metricForTraceTag
+import com.memfault.bort.settings.BortEnabledProvider
 import com.memfault.bort.settings.CurrentSamplingConfig
 import com.memfault.bort.settings.DropBoxSettings
 import com.memfault.bort.settings.SamplingConfig
@@ -22,6 +23,7 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -34,7 +36,14 @@ class DropBoxEntryAddedReceiverTest {
     private val processedEntryCursorProvider = mockk<ProcessedEntryCursorProvider>(relaxed = true)
     private val dropBoxFilters = mockk<DropBoxFilters>()
     private val application = mockk<Application>()
-    private val devMode = mockk<DevMode>()
+    private var devModeEnabled = false
+    private val devMode = mockk<DevMode> {
+        every { isEnabled() } answers { devModeEnabled }
+    }
+    private var bortEnabled = true
+    private val bortEnabledProvider = mockk<BortEnabledProvider> {
+        every { isEnabled() } answers { bortEnabled }
+    }
     private val builtinMetricsStore = mockk<BuiltinMetricsStore>(relaxed = true)
     private var samplingConfig = SamplingConfig()
     private val currentSamplingConfig = mockk<CurrentSamplingConfig> {
@@ -49,7 +58,7 @@ class DropBoxEntryAddedReceiverTest {
         devMode = devMode,
         builtinMetricsStore = builtinMetricsStore,
         currentSamplingConfig = currentSamplingConfig,
-    )
+    ).also { it.bortEnabledProvider = bortEnabledProvider }
 
     @Before
     fun setUp() {
@@ -57,6 +66,7 @@ class DropBoxEntryAddedReceiverTest {
 
         every { settingsProvider.dropBoxSettings } returns dropBoxSettings
         every { dropBoxSettings.dataSourceEnabled } returns true
+        every { dropBoxSettings.processImmediately } returns false
         every { dropBoxFilters.tagFilter() } returns listOf(TEST_TAG)
         every { enqueueOneTimeDropBoxQueryTask(any()) } just Runs
     }
@@ -94,5 +104,25 @@ class DropBoxEntryAddedReceiverTest {
         verify(exactly = 0) { builtinMetricsStore.increment(any(), any()) }
         verify(exactly = 1) { processedEntryCursorProvider.handleTimeFromEntryAddedIntent(intent) }
         verify(exactly = 1) { enqueueOneTimeDropBoxQueryTask(context) }
+    }
+
+    @Test
+    fun initializeEnqueuesQueryTaskInDevModeWhenBortEnabled() = runTest {
+        devModeEnabled = true
+        bortEnabled = true
+
+        receiver.initialize()
+
+        verify(exactly = 1) { enqueueOneTimeDropBoxQueryTask(application) }
+    }
+
+    @Test
+    fun initializeDoesNotEnqueueQueryTaskInDevModeWhenBortDisabled() = runTest {
+        devModeEnabled = true
+        bortEnabled = false
+
+        receiver.initialize()
+
+        verify(exactly = 0) { enqueueOneTimeDropBoxQueryTask(any()) }
     }
 }

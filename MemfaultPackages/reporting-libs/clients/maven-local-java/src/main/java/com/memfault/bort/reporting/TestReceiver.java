@@ -3,8 +3,12 @@ package com.memfault.bort.reporting;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.util.Log;
 import com.memfault.bort.java.reporting.Distribution;
 import com.memfault.bort.java.reporting.Reporting;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.List;
 
 import static com.memfault.bort.reporting.NumericAgg.COUNT;
@@ -15,11 +19,19 @@ import static com.memfault.bort.reporting.NumericAgg.SUM;
 import static com.memfault.bort.reporting.StateAgg.TIME_PER_HOUR;
 import static com.memfault.bort.reporting.StateAgg.TIME_TOTALS;
 import static java.util.Arrays.asList;
+import static java.util.Collections.singletonList;
 
 public class TestReceiver extends BroadcastReceiver {
+  private static final String TAG = "ReportingMavenJava";
+
   @Override
   public void onReceive(Context context, Intent intent) {
     if (intent == null) {
+      return;
+    }
+
+    if ("com.memfault.intent.action.ADD_CDR".equals(intent.getAction())) {
+      addCustomDataRecording(context, intent);
       return;
     }
 
@@ -65,5 +77,34 @@ public class TestReceiver extends BroadcastReceiver {
 
       Reporting.finishSession("reporting-maven-local-session");
     }
+  }
+
+  private void addCustomDataRecording(Context context, Intent intent) {
+    int sizeBytes = intent.getIntExtra("size_bytes", 1024);
+    String reason = intent.getStringExtra("reason");
+    if (reason == null) {
+      reason = "reporting-maven-local-java-cdr";
+    }
+    String finalReason = reason;
+
+    byte[] content = new byte[sizeBytes];
+    for (int i = 0; i < sizeBytes; i++) {
+      content[i] = (byte) ('a' + i % 26);
+    }
+    File file = new File(context.getFilesDir(), reason + ".txt");
+    try (FileOutputStream output = new FileOutputStream(file)) {
+      output.write(content);
+    } catch (IOException e) {
+      Log.w(TAG, "Failed to write CDR", e);
+      return;
+    }
+
+    PendingResult pendingResult = goAsync();
+    Reporting.addCustomDataRecording(file, reason, singletonList("text/plain"))
+        .whenComplete((result, error) -> {
+          Log.i(TAG, "CDR result=" + (result != null ? result : error) + " reason=" + finalReason);
+          file.delete();
+          pendingResult.finish();
+        });
   }
 }

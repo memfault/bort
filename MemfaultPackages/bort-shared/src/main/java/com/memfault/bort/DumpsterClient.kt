@@ -139,9 +139,10 @@ class DumpsterClient @Inject constructor(
      */
     suspend fun getprop(): Map<String, String>? =
         withService<Map<String, String>?>(minimumVersion = IDumpster.VERSION_INITIAL) {
+            // Dumpster returns empty output when the command fails, so treat empty output as a failure.
             return runBasicCommand(IDumpster.CMD_ID_GETPROP)?.let {
                 parseGetpropOutput(it)
-            }
+            }?.takeIf { it.isNotEmpty() }
             // Bort Lite: fall back to getting whatever sysprops we are allowed to, locally.
         } ?: processExecutor.execute(listOf("/system/bin/getprop")) {
             parseGetpropOutput(it.reader().readText())

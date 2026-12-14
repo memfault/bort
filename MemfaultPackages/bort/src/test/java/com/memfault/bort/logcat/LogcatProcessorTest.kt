@@ -4,6 +4,7 @@ import assertk.assertThat
 import assertk.assertions.containsExactlyInAnyOrder
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotEqualTo
+import assertk.assertions.isSameInstanceAs
 import com.memfault.bort.BortJson
 import com.memfault.bort.CredentialScrubbingRule
 import com.memfault.bort.DataScrubber
@@ -11,6 +12,7 @@ import com.memfault.bort.EmailScrubbingRule
 import com.memfault.bort.FakeCombinedTimeProvider
 import com.memfault.bort.PackageManagerClient
 import com.memfault.bort.PackageNameAllowList
+import com.memfault.bort.parsers.LogcatLine
 import com.memfault.bort.parsers.Package
 import com.memfault.bort.parsers.PackageManagerReport
 import com.memfault.bort.settings.LogcatCollectionMode
@@ -31,11 +33,15 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.Before
 import org.junit.Test
 import java.time.Instant
+import java.util.concurrent.Executors
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.minutes
@@ -103,6 +109,16 @@ class LogcatProcessorTest {
             override val logs2metricsConfig: JsonObject get() = TODO("not used")
         }
 
+        processor = createProcessor(
+            ioCoroutineContext = EmptyCoroutineContext,
+            cpuCoroutineContext = EmptyCoroutineContext,
+        )
+    }
+
+    private fun createProcessor(
+        ioCoroutineContext: CoroutineContext,
+        cpuCoroutineContext: CoroutineContext,
+    ): LogcatProcessor {
         val factories = setOf(
             object : LogcatLineProcessor.Factory {
                 override fun create(): LogcatLineProcessor = kernelOopsDetector
@@ -112,7 +128,7 @@ class LogcatProcessorTest {
             },
         )
 
-        processor = LogcatProcessor(
+        return LogcatProcessor(
             temporaryFileFactory = TestTemporaryFileFactory,
             lineProcessorFactories = factories,
             packageManagerClient = mockPackageManagerClient,
@@ -121,7 +137,44 @@ class LogcatProcessorTest {
             combinedTimeProvider = FakeCombinedTimeProvider,
             nextLogcatCidProvider = cidProvider,
             fileUploadingArea = fileUploadHoldingArea,
+            ioCoroutineContext = ioCoroutineContext,
+            cpuCoroutineContext = cpuCoroutineContext,
         )
+    }
+
+    @Test
+    fun scrubReturnsSameLineWhenNothingChanges() {
+        val scrubber = DataScrubber(cleaners = { listOf(EmailScrubbingRule, CredentialScrubbingRule) })
+        val clean = LogcatLine(uid = 1000, message = "nothing to scrub here")
+        val dirty = LogcatLine(uid = 1000, message = "mail someone@mflt.io")
+
+        assertThat(clean.scrub(scrubber, allowedUids = emptySet())).isSameInstanceAs(clean)
+        assertThat(dirty.scrub(scrubber, allowedUids = emptySet()).message).isEqualTo("mail {{EMAIL}}")
+    }
+
+    @Test
+    fun linesAreProcessedOnCpuContext() = runTest {
+        val processingThreads = mutableSetOf<String>()
+        coEvery { kernelOopsDetector.process(any(), any()) } answers {
+            // Coroutine debug mode appends " @coroutine#N" to the thread name.
+            processingThreads.add(Thread.currentThread().name.substringBefore(" @"))
+        }
+        val io = Executors.newSingleThreadExecutor { Thread(it, "test-io") }.asCoroutineDispatcher()
+        val cpu = Executors.newSingleThreadExecutor { Thread(it, "test-cpu") }.asCoroutineDispatcher()
+        processor = createProcessor(ioCoroutineContext = io, cpuCoroutineContext = cpu)
+        logcatOutput = """2021-01-18 12:34:02.000000000 +0000  9008  9008 I ServiceManager: Waiting...
+            |2021-01-18 12:34:03.000000000 +0000  9008  9008 W PackageManager: Installing app
+            |
+        """.trimMargin()
+
+        try {
+            checkNotNull(collect())
+        } finally {
+            io.close()
+            cpu.close()
+        }
+
+        assertThat(processingThreads).containsExactlyInAnyOrder("test-cpu")
     }
 
     private suspend fun collect() = processor.process(logcatOutput.byteInputStream(), command, collectionMode)

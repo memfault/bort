@@ -13,6 +13,7 @@ import com.memfault.bort.settings.BortEnabledProvider
 import com.memfault.bort.settings.BortWorkManagerConfiguration
 import com.memfault.bort.settings.SettingsProvider
 import com.memfault.bort.settings.asLoggerSettings
+import com.memfault.bort.shared.LogLevel
 import com.memfault.bort.shared.Logger
 import com.memfault.bort.shared.disableAppComponents
 import com.memfault.bort.shared.isPrimaryUser
@@ -54,6 +55,8 @@ open class Bort : Application(), Configuration.Provider {
         Logger.initTags(tag = "bort", testTag = "bort-test")
 
         if (!isPrimaryUser()) {
+            // Logger settings are applied later, and the default level drops all logcat output.
+            Logger.updateMinLogcatLevel(LogLevel.WARN)
             Logger.w("bort disabled for secondary user")
             disableAppComponents(applicationContext)
             exitProcess(0)

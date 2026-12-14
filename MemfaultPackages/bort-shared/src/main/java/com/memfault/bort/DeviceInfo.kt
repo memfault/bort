@@ -1,11 +1,24 @@
 package com.memfault.bort
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.provider.Settings.Secure
 import com.memfault.bort.settings.AndroidBuildFormat
+import com.memfault.bort.shared.Logger
 
 const val SOFTWARE_TYPE = "android-build"
+
+@SuppressLint("HardwareIds", "MissingPermission")
+@Suppress("DEPRECATION")
+private fun readBuildSerial(): String? =
+    try {
+        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.N_MR1) Build.getSerial() else Build.SERIAL
+    } catch (e: SecurityException) {
+        // Will happen if the app doesn't have READ_PRIVILEGED_PHONE_STATE
+        Logger.d("Not allowed to read the build serial", e)
+        null
+    }
 
 data class DeviceInfoParams(
     val androidBuildFormat: AndroidBuildFormat,
@@ -26,6 +39,7 @@ data class DeviceInfo(
             props: Map<String, String>,
             context: Context,
             getBuildFingerprint: () -> String = { Build.FINGERPRINT },
+            getBuildSerial: () -> String? = ::readBuildSerial,
             getFallbackAndroidId: () -> String = { Secure.getString(context.contentResolver, Secure.ANDROID_ID) },
         ): DeviceInfo {
             val softwareVersion = when (settings.androidBuildFormat) {
@@ -37,6 +51,7 @@ data class DeviceInfo(
             return DeviceInfo(
                 deviceSerial = settings.overriddenSerialNumber
                     ?: props[settings.androidSerialNumberKey]
+                    ?: getBuildSerial()?.takeUnless { it.isBlank() || it == Build.UNKNOWN }
                     ?: getFallbackAndroidId(),
                 hardwareVersion = hardwareVersionFromSettingsAndSystemProperties(settings, props),
                 softwareVersion = softwareVersion,

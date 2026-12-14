@@ -8,6 +8,7 @@ import com.memfault.bort.Payload.MarPayload
 import com.memfault.bort.SOFTWARE_TYPE
 import com.memfault.bort.http.ProjectKeyAuthenticated
 import com.memfault.bort.http.gzip
+import com.memfault.bort.reporting.Reporting
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +22,13 @@ import retrofit2.http.PUT
 import retrofit2.http.Url
 import java.io.File
 import javax.inject.Inject
+import kotlin.time.measureTimedValue
+
+const val SYNC_MEMFAULT_UPLOAD_BYTES_METRIC = "sync_memfault_upload_bytes"
+const val SYNC_MEMFAULT_UPLOAD_DURATION_MS_METRIC = "sync_memfault_upload_duration_ms"
+
+// Smaller uploads are dominated by latency, which would skew the bandwidth estimate.
+private const val MIN_BANDWIDTH_UPLOAD_BYTES = 1024L * 1024L
 
 enum class PrepareFileKind(val value: String) {
     MAR("mar"),
@@ -84,6 +92,8 @@ class PreparedUploader @Inject constructor(
     private val preparedUploadService: PreparedUploadService,
     private val deviceInfoProvider: DeviceInfoProvider,
 ) {
+    private val uploadBytesMetric = Reporting.report().counter(name = SYNC_MEMFAULT_UPLOAD_BYTES_METRIC)
+    private val uploadDurationMetric = Reporting.report().counter(name = SYNC_MEMFAULT_UPLOAD_DURATION_MS_METRIC)
 
     /**
      * Prepare a file upload.
@@ -107,14 +117,25 @@ class PreparedUploader @Inject constructor(
         file: File,
         uploadUrl: String,
         shouldCompress: Boolean = true,
-    ): Response<Unit> =
-        preparedUploadService.upload(
-            url = uploadUrl,
-            file = file.asRequestBody("application/octet-stream".toMediaType()).let {
-                if (shouldCompress) it.gzip() else it
-            },
-            contentEncoding = if (shouldCompress) "gzip" else null,
-        )
+    ): Response<Unit> {
+        val body = file.asRequestBody("application/octet-stream".toMediaType()).let {
+            if (shouldCompress) it.gzip() else it
+        }
+        // For gzip, contentLength() runs a separate compression pass to count bytes, so call it before timing.
+        val bytes = body.contentLength()
+        val (response, duration) = measureTimedValue {
+            preparedUploadService.upload(
+                url = uploadUrl,
+                file = body,
+                contentEncoding = if (shouldCompress) "gzip" else null,
+            )
+        }
+        if (response.isSuccessful && bytes >= MIN_BANDWIDTH_UPLOAD_BYTES) {
+            uploadBytesMetric.incrementBy(bytes)
+            uploadDurationMetric.incrementBy(duration.inWholeMilliseconds)
+        }
+        return response
+    }
 
     /**
      * Commit an uploaded bug report.

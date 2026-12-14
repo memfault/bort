@@ -71,6 +71,7 @@ class BatteryStatsHistoryCollectorTest {
             bortErrors,
             FakeDeviceFeatures(),
             ioCoroutineContext = testScheduler,
+            cpuCoroutineContext = testScheduler,
         )
     }
 
