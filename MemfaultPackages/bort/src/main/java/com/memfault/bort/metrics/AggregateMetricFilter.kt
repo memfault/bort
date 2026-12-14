@@ -2,6 +2,7 @@ package com.memfault.bort.metrics
 
 import androidx.annotation.VisibleForTesting
 import com.memfault.bort.connectivity.CONNECTIVITY_TYPE_METRIC
+import com.memfault.bort.deviceconfig.SYNC_MEMFAULT_CONNECT_MS_METRIC
 import com.memfault.bort.metrics.CrashFreeHoursMetricLogger.Companion.CRASH_FREE_HOURS_METRIC_KEY
 import com.memfault.bort.metrics.CrashFreeHoursMetricLogger.Companion.OPERATIONAL_CRASHES_METRIC_KEY
 import com.memfault.bort.metrics.CrashFreeHoursMetricLogger.Companion.OPERATIONAL_HOURS_METRIC_KEY
@@ -11,6 +12,8 @@ import com.memfault.bort.metrics.custom.BATTERY_METRICS
 import com.memfault.bort.metrics.custom.MetricReport
 import com.memfault.bort.metrics.custom.ReportType
 import com.memfault.bort.metrics.custom.ReportType.Session
+import com.memfault.bort.uploader.SYNC_MEMFAULT_UPLOAD_BYTES_METRIC
+import com.memfault.bort.uploader.SYNC_MEMFAULT_UPLOAD_DURATION_MS_METRIC
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -79,6 +82,18 @@ object AggregateMetricFilter {
             return metric.key.removeSuffix(".sum") to metric.value
         }
         if (metric.key.endsWith("_failure.sum")) {
+            return metric.key.removeSuffix(".sum") to metric.value
+        }
+
+        // Special case: sync_memfault_connect_ms. Drop .mean.
+        if (metric.key == "$SYNC_MEMFAULT_CONNECT_MS_METRIC.mean") {
+            return SYNC_MEMFAULT_CONNECT_MS_METRIC to metric.value
+        }
+
+        // Special case: sync_memfault upload bandwidth. Drop .sum.
+        if (metric.key == "$SYNC_MEMFAULT_UPLOAD_BYTES_METRIC.sum" ||
+            metric.key == "$SYNC_MEMFAULT_UPLOAD_DURATION_MS_METRIC.sum"
+        ) {
             return metric.key.removeSuffix(".sum") to metric.value
         }
 

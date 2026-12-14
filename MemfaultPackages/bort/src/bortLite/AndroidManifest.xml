@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver android:name=".receivers.ShellControlReceiver">
+            <intent-filter>
+                <action android:name="com.memfault.intent.action.REQUEST_METRICS_COLLECTION" />
+                <action android:name="com.memfault.intent.action.REQUEST_UPDATE_CONFIGURATION" />
+                <action android:name="com.memfault.intent.action.DEV_MODE" />
+                <action android:name="com.memfault.intent.action.UPDATE_PROJECT_KEY" />
+                <action android:name="com.memfault.intent.action.OVERRIDE_SERIAL" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

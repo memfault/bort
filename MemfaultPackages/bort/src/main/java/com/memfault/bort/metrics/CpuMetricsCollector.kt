@@ -57,7 +57,7 @@ open class CpuMetricsCollector @Inject constructor(
         ) ?: return
         val previous = cpuUsageStorage.state
         cpuUsageStorage.state = cpuMetrics
-        val sinceLast = cpuMetrics.diffFromPrevious(previous)
+        val sinceLast = cpuMetrics.diffFromPrevious(previous) ?: return
         sinceLast.percentUsage()?.let { percentUsage ->
             cpuMetricReporter.reportUsage(percentUsage)
         }
@@ -98,11 +98,15 @@ class RealCpuUsageStorage @Inject constructor(
     PREFERENCE_CPU_USAGE,
 )
 
-fun CpuUsage.diffFromPrevious(previous: CpuUsage): CpuUsage = if (this.totalTicks() < previous.totalTicks() ||
+/**
+ * Returns null when there is no baseline from the current boot. The raw counters would then cover the whole time since
+ * boot, which includes the CPU-heavy boot phase.
+ */
+fun CpuUsage.diffFromPrevious(previous: CpuUsage): CpuUsage? = if (previous.totalTicks() == 0L ||
+    this.totalTicks() < previous.totalTicks() ||
     this.bootId != previous.bootId
 ) {
-    // Likely rebooted - don't subtract previous readings
-    this
+    null
 } else {
     val perProcessUsageInPeriod = perProcessUsage.mapNotNull { (key, currentUsage) ->
         val previousUsage = previous.perProcessUsage[key] ?: return@mapNotNull null

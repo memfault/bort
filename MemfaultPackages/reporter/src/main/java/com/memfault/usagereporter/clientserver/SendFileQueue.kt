@@ -33,6 +33,9 @@ class RealSendfileQueue(
 
     // Note: tried using a FileObserver for this (to notify us when the filesystem changes) but it did not work
     // reliably.
+    // Multiple threads call this. Without synchronization, a stale listing can overwrite a newer one and re-emit a file
+    // the connection already sent and deleted.
+    @Synchronized
     override fun pushOldestFile() {
         cleanup(uploadDirectory, reporterSettings)
         val oldestFile = uploadDirectory.listFiles()?.minByOrNull { it.lastModified() }

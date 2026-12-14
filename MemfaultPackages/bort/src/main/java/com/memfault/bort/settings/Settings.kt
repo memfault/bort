@@ -170,6 +170,11 @@ interface SelinuxViolationSettings {
     val rateLimitingSettings: RateLimitingSettings
 }
 
+interface CustomDataRecordingSettings {
+    val maxSizeBytes: Long
+    val rateLimitingSettings: RateLimitingSettings
+}
+
 interface DataScrubbingSettings {
     val rules: List<DataScrubbingRule>
 }
@@ -238,6 +243,7 @@ interface SettingsProvider {
     val rebootEventsSettings: RebootEventsSettings
     val significantAppsSettings: SignificantAppsSettings
     val selinuxViolationSettings: SelinuxViolationSettings
+    val customDataRecordingSettings: CustomDataRecordingSettings
     val dataScrubbingSettings: DataScrubbingSettings
     val packageManagerSettings: PackageManagerSettings
     val structuredLogSettings: StructuredLogSettings
@@ -298,6 +304,9 @@ fun SettingsProvider.selectSettingsToMap(): Map<String, Any> = mapOf(
     ),
     "Selinux Violation Settings" to mapOf(
         "dataSourceEnabled" to selinuxViolationSettings.dataSourceEnabled,
+    ),
+    "Custom Data Recording Settings" to mapOf(
+        "maxSizeBytes" to customDataRecordingSettings.maxSizeBytes,
     ),
     "Chronicler Settings" to mapOf(
         "marEnabled" to chroniclerSettings.marEnabled,

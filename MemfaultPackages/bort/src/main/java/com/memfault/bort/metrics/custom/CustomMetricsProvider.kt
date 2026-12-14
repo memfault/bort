@@ -4,9 +4,13 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
+import android.os.Bundle
+import com.memfault.bort.customdatarecording.CustomDataRecordingReceiver
 import com.memfault.bort.reporting.FinishReport
 import com.memfault.bort.reporting.MetricValue
+import com.memfault.bort.reporting.RemoteMetricsService.KEY_CDR_RESULT
 import com.memfault.bort.reporting.RemoteMetricsService.KEY_CUSTOM_METRIC
+import com.memfault.bort.reporting.RemoteMetricsService.METHOD_ADD_CUSTOM_DATA_RECORDING
 import com.memfault.bort.reporting.RemoteMetricsService.URI_ADD_CUSTOM_METRIC
 import com.memfault.bort.reporting.RemoteMetricsService.URI_FINISH_CUSTOM_REPORT
 import com.memfault.bort.reporting.RemoteMetricsService.URI_START_CUSTOM_REPORT
@@ -26,6 +30,7 @@ class CustomMetricsProvider : ContentProvider() {
     interface CustomMetricsProviderEntryPoint {
         fun customMetrics(): CustomMetrics
         fun bortEnabledProvider(): BortEnabledProvider
+        fun customDataRecordingReceiver(): CustomDataRecordingReceiver
     }
 
     val entryPoint: CustomMetricsProviderEntryPoint by lazy {
@@ -46,6 +51,17 @@ class CustomMetricsProvider : ContentProvider() {
     ): Cursor? = null
 
     override fun getType(uri: Uri): String? = null
+
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        if (method != METHOD_ADD_CUSTOM_DATA_RECORDING) {
+            Logger.w("CustomMetricsProvider: unknown method: $method")
+            return null
+        }
+        val result = runBlocking {
+            entryPoint.customDataRecordingReceiver().receive(callingPackage = callingPackage, extras = extras)
+        }
+        return Bundle().apply { putString(KEY_CDR_RESULT, result.name) }
+    }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
         if (!listOf(URI_ADD_CUSTOM_METRIC, URI_START_CUSTOM_REPORT, URI_FINISH_CUSTOM_REPORT).contains(uri)) {

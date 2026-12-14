@@ -19,6 +19,7 @@ import com.memfault.bort.reporting.Reporting
 import com.memfault.bort.settings.Resolution
 import com.memfault.bort.settings.SamplingConfig
 import com.memfault.bort.shared.BortSharedJson
+import com.memfault.bort.uploader.SYNC_MEMFAULT_METRIC
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Rule
@@ -410,7 +411,7 @@ class DevicePropertiesStoreTest {
         val heartbeatTimestamp = System.currentTimeMillis()
 
         // Counters and distributions are never device attributes, whatever they are named.
-        Reporting.report().successOrFailure("sync_memfault").success()
+        Reporting.report().successOrFailure(SYNC_MEMFAULT_METRIC).success()
         Reporting.report().counter(name = "a_counter").increment()
         Reporting.report().distribution(name = "a_distribution").record(1)
 

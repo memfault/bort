@@ -7,6 +7,7 @@ import com.memfault.bort.settings.AndroidBuildFormat
 import com.memfault.bort.settings.AndroidBuildFormat.SYSTEM_PROPERTY_ONLY
 import com.memfault.bort.settings.DeviceInfoSettings
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -37,8 +38,9 @@ class RealDeviceInfoProviderTest {
         HW_KEY_AFTER to HW_VERSION_AFTER,
         SERIAL_KEY to SERIAL,
     )
+    private var getpropFailures = 0
     private val dumpsterClient: DumpsterClient = mockk {
-        coEvery { getprop() } answers { sysprops }
+        coEvery { getprop() } answers { if (getpropFailures-- > 0) null else sysprops }
     }
     private val application: Application = mockk()
     private var serial: String? = null
@@ -74,5 +76,29 @@ class RealDeviceInfoProviderTest {
 
         val deviceInfoAfter = deviceInfoProvider.getDeviceInfo()
         assertThat(deviceInfoAfter.deviceSerial).isEqualTo("override")
+    }
+
+    @Test
+    fun retriesReadingSystemProperties() = runTest {
+        getpropFailures = 2
+
+        val deviceInfo = deviceInfoProvider.getDeviceInfo()
+        assertThat(deviceInfo.hardwareVersion).isEqualTo(HW_VERSION_BEFORE)
+        coVerify(exactly = 3) { dumpsterClient.getprop() }
+    }
+
+    @Test
+    fun doesNotCacheWithoutSystemProperties() = runTest {
+        // Unit tests can't read ANDROID_ID, so skip the fallback with an override serial.
+        serial = "override"
+        getpropFailures = Int.MAX_VALUE
+
+        val deviceInfo = deviceInfoProvider.getDeviceInfo()
+        assertThat(deviceInfo.hardwareVersion).isEqualTo("unknown")
+
+        getpropFailures = 0
+
+        val deviceInfoAfter = deviceInfoProvider.getDeviceInfo()
+        assertThat(deviceInfoAfter.hardwareVersion).isEqualTo(HW_VERSION_BEFORE)
     }
 }

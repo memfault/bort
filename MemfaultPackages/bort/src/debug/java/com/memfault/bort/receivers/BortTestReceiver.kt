@@ -24,6 +24,7 @@ import com.memfault.bort.logcat.NextLogcatCidProvider
 import com.memfault.bort.logcat.NextLogcatStartTimeProvider
 import com.memfault.bort.metrics.CpuMetricsCollector
 import com.memfault.bort.metrics.CrashFreeHoursMetricLogger
+import com.memfault.bort.metrics.SignificantAppsMemoryCollector
 import com.memfault.bort.metrics.statsd.FakeStatsdReportFixtures
 import com.memfault.bort.metrics.statsd.TestStatsdManagerService
 import com.memfault.bort.reporting.Reporting
@@ -127,6 +128,8 @@ class BortTestReceiver : FilteringReceiver(
 
     @Inject lateinit var cpuMetricsCollector: CpuMetricsCollector
 
+    @Inject lateinit var significantAppsMemoryCollector: SignificantAppsMemoryCollector
+
     @Inject lateinit var statsdManagerProxy: TestStatsdManagerService
 
     override fun onIntentReceived(
@@ -184,6 +187,7 @@ class BortTestReceiver : FilteringReceiver(
 
             "com.memfault.intent.action.TEST_REQUEST_METRICS_COLLECTION" -> goAsync {
                 cpuMetricsCollector.collect()
+                significantAppsMemoryCollector.collect()
 
                 // Kotlin based reporting library
                 Kotlin_Reporting.report()

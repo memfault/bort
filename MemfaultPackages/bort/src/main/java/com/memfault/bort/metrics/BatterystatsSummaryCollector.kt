@@ -1,5 +1,6 @@
 package com.memfault.bort.metrics
 
+import com.memfault.bort.Cpu
 import com.memfault.bort.IO
 import com.memfault.bort.TemporaryFileFactory
 import com.memfault.bort.metrics.BatterystatsSummaryCollector.Companion.DP
@@ -58,6 +59,7 @@ class BatterystatsSummaryCollector @Inject constructor(
     private val batteryStatsSummaryProvider: BatteryStatsSummaryProvider,
     private val significantAppsProvider: SignificantAppsProvider,
     @IO private val ioCoroutineContext: CoroutineContext,
+    @Cpu private val cpuCoroutineContext: CoroutineContext,
 ) {
     suspend fun collectSummaryCheckin(): BatteryStatsResult {
         temporaryFileFactory.createTemporaryFile(
@@ -73,7 +75,7 @@ class BatterystatsSummaryCollector @Inject constructor(
                     )
                 }
             }
-            val summary = batteryStatsSummaryParser.parse(batteryStatsFile)
+            val summary = withContext(cpuCoroutineContext) { batteryStatsSummaryParser.parse(batteryStatsFile) }
             if (summary == null) {
                 Logger.d("Could not parse batterystats summary")
                 return BatteryStatsResult.EMPTY

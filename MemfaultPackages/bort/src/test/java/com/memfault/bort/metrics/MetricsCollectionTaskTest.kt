@@ -1,6 +1,7 @@
 package com.memfault.bort.metrics
 
 import assertk.assertThat
+import assertk.assertions.doesNotContainKey
 import assertk.assertions.isEqualTo
 import com.memfault.bort.BortSystemCapabilities
 import com.memfault.bort.DeviceInfoProvider
@@ -14,6 +15,7 @@ import com.memfault.bort.chronicler.ClientRateLimitCollector
 import com.memfault.bort.clientserver.MarDevice
 import com.memfault.bort.clientserver.MarFileWithManifest
 import com.memfault.bort.clientserver.MarManifest
+import com.memfault.bort.clientserver.MarMetadata
 import com.memfault.bort.clientserver.MarMetadata.HeartbeatMarMetadata
 import com.memfault.bort.makeFakeSharedPreferences
 import com.memfault.bort.metrics.custom.CustomMetrics
@@ -38,6 +40,8 @@ import com.memfault.bort.time.CombinedTimeProvider
 import com.memfault.bort.time.LinuxBootRelativeTime
 import com.memfault.bort.tokenbucket.TokenBucketStore
 import com.memfault.bort.uploader.EnqueueUpload
+import com.memfault.bort.uploader.SYNC_MEMFAULT_FAILURE_METRIC
+import com.memfault.bort.uploader.SYNC_MEMFAULT_SUCCESSFUL_METRIC
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -45,6 +49,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -172,9 +177,11 @@ class MetricsCollectionTaskTest {
         coEvery { collect() } returns null
     }
 
+    private var customReport = mockCustomReport
+
     private val customMetrics: CustomMetrics = mockk {
         coEvery { startedHeartbeatOrNull() } returns null
-        coEvery { collectHeartbeat(any(), any()) } returns mockCustomReport
+        coEvery { collectHeartbeat(any(), any()) } answers { customReport }
         coEvery { batchMetricWrites<Any?>(any()) } coAnswers { firstArg<suspend () -> Any?>().invoke() }
     }
 
@@ -229,6 +236,9 @@ class MetricsCollectionTaskTest {
     private val databaseSizeCollector: DatabaseSizeCollector = mockk {
         coEvery { collect(any()) } returns emptyList()
     }
+    private val uptimeAndBootIdCollector: UptimeAndBootIdCollector = mockk {
+        coEvery { collect(any()) } returns emptyList()
+    }
 
     private val deviceInfoProvider: DeviceInfoProvider = mockk {
         coEvery { getDeviceInfo() } returns mockk { every { softwareVersion } returns "1.0.0" }
@@ -270,6 +280,7 @@ class MetricsCollectionTaskTest {
             override fun get(): AppStorageStatsCollector = appStorageStatsCollector
         },
         databaseSizeCollector = databaseSizeCollector,
+        uptimeAndBootIdCollector = uptimeAndBootIdCollector,
         deviceInfoProvider = deviceInfoProvider,
         everCollectedMetricsPreferenceProvider = everCollectedMetricsPreferenceProvider,
         usageStatsCollector = usageStatsCollector,
@@ -312,6 +323,7 @@ class MetricsCollectionTaskTest {
         coVerify(exactly = 1) { clientRateLimitCollector.collect(any(), any()) }
         coVerify(exactly = 1) { statsDMetricCollector.collect() }
         coVerify(exactly = 1) { databaseSizeCollector.collect(any()) }
+        coVerify(exactly = 1) { uptimeAndBootIdCollector.collect(any()) }
     }
 
     @Test
@@ -327,6 +339,7 @@ class MetricsCollectionTaskTest {
         coVerify(exactly = 0) { clientRateLimitCollector.collect(any(), any()) }
         coVerify(exactly = 0) { statsDMetricCollector.collect() }
         coVerify(exactly = 0) { databaseSizeCollector.collect(any()) }
+        coVerify(exactly = 0) { uptimeAndBootIdCollector.collect(any()) }
     }
 
     @Test
@@ -358,5 +371,55 @@ class MetricsCollectionTaskTest {
 
         coVerify(exactly = 1) { systemPropertiesCollector.collect() }
         coVerify(exactly = 1) { appVersionsCollector.collect() }
+    }
+
+    private fun heartbeatCustomMetrics(): Map<String, JsonPrimitive> {
+        val uploads = mutableListOf<MarMetadata>()
+        coVerify {
+            enqueueUpload.enqueue(
+                file = any(),
+                metadata = capture(uploads),
+                collectionTime = any(),
+                overrideMonitoringResolution = any(),
+                overrideDebuggingResolution = any(),
+                overrideSoftwareVersion = any(),
+            )
+        }
+        return uploads.filterIsInstance<HeartbeatMarMetadata>()
+            .single { it.reportType == "heartbeat" }
+            .customMetrics
+    }
+
+    @Test
+    fun `sync_memfault metrics default to zero`() = runTest {
+        assertThat(task.doWork(Unit)).isEqualTo(SUCCESS)
+
+        val metrics = heartbeatCustomMetrics()
+        assertThat(metrics[SYNC_MEMFAULT_SUCCESSFUL_METRIC]).isEqualTo(JsonPrimitive(0.0))
+        assertThat(metrics[SYNC_MEMFAULT_FAILURE_METRIC]).isEqualTo(JsonPrimitive(0.0))
+    }
+
+    @Test
+    fun `recorded sync_memfault metrics override the zero default`() = runTest {
+        customReport = mockCustomReport.copy(
+            hourlyHeartbeatReport = mockHourlyReport.copy(
+                metrics = mapOf(SYNC_MEMFAULT_FAILURE_METRIC to JsonPrimitive(3.0)),
+            ),
+        )
+
+        assertThat(task.doWork(Unit)).isEqualTo(SUCCESS)
+
+        val metrics = heartbeatCustomMetrics()
+        assertThat(metrics[SYNC_MEMFAULT_SUCCESSFUL_METRIC]).isEqualTo(JsonPrimitive(0.0))
+        assertThat(metrics[SYNC_MEMFAULT_FAILURE_METRIC]).isEqualTo(JsonPrimitive(3.0))
+    }
+
+    @Test
+    fun `properties-only heartbeat does not default sync_memfault metrics`() = runTest {
+        samplingConfig = SamplingConfig(monitoringResolution = OFF)
+
+        assertThat(task.doWork(Unit)).isEqualTo(SUCCESS)
+
+        assertThat(heartbeatCustomMetrics()).doesNotContainKey(SYNC_MEMFAULT_FAILURE_METRIC)
     }
 }

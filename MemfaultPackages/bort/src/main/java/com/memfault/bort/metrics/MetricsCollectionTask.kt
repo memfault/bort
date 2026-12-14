@@ -54,6 +54,8 @@ import com.memfault.bort.time.toAbsoluteTime
 import com.memfault.bort.tokenbucket.MetricsCollection
 import com.memfault.bort.tokenbucket.TokenBucketStore
 import com.memfault.bort.uploader.EnqueueUpload
+import com.memfault.bort.uploader.SYNC_MEMFAULT_FAILURE_METRIC
+import com.memfault.bort.uploader.SYNC_MEMFAULT_SUCCESSFUL_METRIC
 import dagger.Lazy
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -152,6 +154,7 @@ class MetricsCollectionTask @Inject constructor(
     private val clientRateLimitCollector: ClientRateLimitCollector,
     private val appStorageStatsCollector: Lazy<AppStorageStatsCollector>,
     private val databaseSizeCollector: DatabaseSizeCollector,
+    private val uptimeAndBootIdCollector: UptimeAndBootIdCollector,
     private val deviceInfoProvider: DeviceInfoProvider,
     private val everCollectedMetricsPreferenceProvider: EverCollectedMetricsPreferenceProvider,
     private val usageStatsCollector: UsageStatsCollector,
@@ -248,6 +251,7 @@ class MetricsCollectionTask @Inject constructor(
 
         val inMemoryMetrics = buildList {
             if (!propertiesOnly) {
+                add(uptimeAndBootIdCollector)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) add(appStorageStatsCollector.get())
                 add(databaseSizeCollector)
             }
@@ -262,6 +266,9 @@ class MetricsCollectionTask @Inject constructor(
         val inMemoryHeartbeats = inMemoryMetrics.heartbeatMetrics().toMutableMap()
         val inMemoryInternalHeartbeats = inMemoryMetrics.internalHeartbeatMetrics().toMutableMap()
         val inMemoryHrtRollups = inMemoryMetrics.hrtRollups(initialCollectionTime).toMutableList()
+
+        // Counters that should be reported even if their value is `0`.
+        val defaultHeartbeatMetrics = if (propertiesOnly) emptyMap() else ZERO_SYNC_MEMFAULT_METRICS
 
         // Ensure that we set the "actual" collection time after all metrics have been collected, so that they will all
         // be included in the report.
@@ -311,7 +318,8 @@ class MetricsCollectionTask @Inject constructor(
                 batteryStatsFile = batteryStatsResult.batteryStatsFileToUpload,
                 collectionTime = actualCollectionTime,
                 heartbeatInterval = hourlyHeartbeatDuration,
-                heartbeatReportMetrics = heartbeatReportMetrics +
+                heartbeatReportMetrics = defaultHeartbeatMetrics +
+                    heartbeatReportMetrics +
                     batteryStatsResult.aggregatedMetrics +
                     inMemoryHeartbeats,
                 heartbeatReportInternalMetrics = heartbeatReportInternalMetrics +
@@ -344,7 +352,8 @@ class MetricsCollectionTask @Inject constructor(
                 collectionTime = actualCollectionTime,
                 heartbeatInterval = (report.endTimestampMs - report.startTimestampMs)
                     .toDuration(MILLISECONDS),
-                heartbeatReportMetrics = report.metrics +
+                heartbeatReportMetrics = defaultHeartbeatMetrics +
+                    report.metrics +
                     inMemoryHeartbeats,
                 heartbeatReportInternalMetrics = report.internalMetrics +
                     inMemoryInternalHeartbeats,
@@ -474,6 +483,11 @@ private const val HIGH_RES_METRICS_MIME_TYPE = "application/vnd.memfault.hrt.v1"
 private const val HIGH_RES_METRICS_REASON = "memfault-high-res-metrics"
 private const val SUPPORTS_CALIPER_METRICS_KEY = "supports_caliper_metrics"
 const val BORT_LITE_METRIC_KEY = "bort_lite"
+
+private val ZERO_SYNC_MEMFAULT_METRICS = mapOf(
+    SYNC_MEMFAULT_SUCCESSFUL_METRIC to JsonPrimitive(0.0),
+    SYNC_MEMFAULT_FAILURE_METRIC to JsonPrimitive(0.0),
+)
 
 private const val METRICS_COLLECT_HEARTBEAT_METRIC = "metrics_collect_heartbeat_duration"
 private const val METRICS_COLLECTORS_METRIC = "metrics_collectors_duration"

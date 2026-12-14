@@ -58,6 +58,9 @@ import com.memfault.bort.time.BoxedDuration
 import com.memfault.bort.time.CombinedTime
 import com.memfault.bort.time.CombinedTimeProvider
 import com.memfault.bort.tokenbucket.RealTokenBucketFactory
+import com.memfault.bort.uploader.SYNC_MEMFAULT_FAILURE_METRIC
+import com.memfault.bort.uploader.SYNC_MEMFAULT_METRIC
+import com.memfault.bort.uploader.SYNC_MEMFAULT_SUCCESSFUL_METRIC
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -850,7 +853,7 @@ class MetricsIntegrationTest {
         val session2 = Reporting.session("session-2")
         session2.start(timestampMs = 3, uptimeMs = 3)
 
-        val memfaultSof = Reporting.report().successOrFailure("sync_memfault")
+        val memfaultSof = Reporting.report().successOrFailure(SYNC_MEMFAULT_METRIC)
         memfaultSof.success(timestamp = 4, uptime = 4)
         memfaultSof.success(timestamp = 5, uptime = 4)
         memfaultSof.failure(timestamp = 6, uptime = 6)
@@ -869,8 +872,8 @@ class MetricsIntegrationTest {
 
         dao.collectHeartbeat(endTimestampMs = 15, endUptimeMs = 15).apply {
             assertThat(hourlyHeartbeatReport).prop(MetricReport::metrics).containsOnly(
-                "sync_memfault_successful" to JsonPrimitive(2.0),
-                "sync_memfault_failure" to JsonPrimitive(2.0),
+                SYNC_MEMFAULT_SUCCESSFUL_METRIC to JsonPrimitive(2.0),
+                SYNC_MEMFAULT_FAILURE_METRIC to JsonPrimitive(2.0),
                 "sync_failure" to JsonPrimitive(2.0),
                 "sync_successful" to JsonPrimitive(1.0),
             )
@@ -880,8 +883,8 @@ class MetricsIntegrationTest {
             assertThat(sessions).index(0).prop(MetricReport::reportName).isEqualTo("session-1")
             assertThat(sessions).index(0).prop(MetricReport::metrics).isEqualTo(
                 mapOf(
-                    "sync_memfault_successful" to JsonPrimitive(2.0),
-                    "sync_memfault_failure" to JsonPrimitive(1.0),
+                    SYNC_MEMFAULT_SUCCESSFUL_METRIC to JsonPrimitive(2.0),
+                    SYNC_MEMFAULT_FAILURE_METRIC to JsonPrimitive(1.0),
                     "sync_failure" to JsonPrimitive(2.0),
                 ),
             )
@@ -889,8 +892,8 @@ class MetricsIntegrationTest {
             assertThat(sessions).index(1).prop(MetricReport::reportName).isEqualTo("session-2")
             assertThat(sessions).index(1).prop(MetricReport::metrics).isEqualTo(
                 mapOf(
-                    "sync_memfault_successful" to JsonPrimitive(2.0),
-                    "sync_memfault_failure" to JsonPrimitive(1.0),
+                    SYNC_MEMFAULT_SUCCESSFUL_METRIC to JsonPrimitive(2.0),
+                    SYNC_MEMFAULT_FAILURE_METRIC to JsonPrimitive(1.0),
                     "sync_failure" to JsonPrimitive(3.0),
                     "sync_successful" to JsonPrimitive(1.0),
                 ),

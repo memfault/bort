@@ -26,7 +26,6 @@ import com.memfault.bort.shared.ClientServerMode.CLIENT
 import com.memfault.bort.shared.ClientServerMode.DISABLED
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
@@ -57,7 +56,7 @@ class MarFileHoldingAreaTest {
         manifest = deviceConfigManifest,
     )
     private val marFileWriter = mockk<MarFileWriter>(relaxed = true) {
-        every { createMarFile(null, any()) } returns Result.success(deviceConfigMar)
+        coEvery { createMarFile(null, any()) } returns Result.success(deviceConfigMar)
     }
     private val oneTimeMarUpload = mockk<OneTimeMarUpload>(relaxed = true)
     private val currentSamplingConfig = mockk<CurrentSamplingConfig> { coEvery { get() } returns SamplingConfig() }

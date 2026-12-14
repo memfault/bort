@@ -4,7 +4,10 @@ import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isFalse
 import assertk.assertions.isTrue
+import com.memfault.bort.metrics.BuiltinMetricsStore
+import io.mockk.Called
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Before
 import org.junit.Test
 import kotlin.time.Duration
@@ -17,6 +20,34 @@ class TokenBucketTest {
     @Before
     fun setUp() {
         now = 0.milliseconds
+    }
+
+    @Test
+    fun canTakeDoesNotChangeTheBucket() {
+        val metrics = mockk<BuiltinMetricsStore>(relaxed = true)
+        val bucket = TokenBucket(
+            capacity = 3,
+            period = 2.milliseconds,
+            _count = 1,
+            _periodStartElapsedRealtime = 0.milliseconds,
+            elapsedRealtime = mockElapsedRealtime,
+            metrics = metrics,
+        )
+
+        assertThat(bucket.canTake(1)).isTrue()
+        assertThat(bucket.canTake(2)).isFalse()
+
+        now = 2.milliseconds
+        assertThat(bucket.canTake(2)).isTrue()
+        assertThat(bucket.canTake(3)).isFalse()
+
+        now = 100.milliseconds
+        assertThat(bucket.canTake(3)).isTrue()
+        assertThat(bucket.canTake(4)).isFalse()
+
+        assertThat(bucket.count).isEqualTo(1)
+        assertThat(bucket.periodStartElapsedRealtime).isEqualTo(0.milliseconds)
+        verify { metrics wasNot Called }
     }
 
     @Test

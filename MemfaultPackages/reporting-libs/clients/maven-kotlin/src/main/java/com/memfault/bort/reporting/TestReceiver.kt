@@ -3,6 +3,8 @@ package com.memfault.bort.reporting
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.ParcelFileDescriptor
+import android.util.Log
 import com.memfault.bort.reporting.NumericAgg.COUNT
 import com.memfault.bort.reporting.NumericAgg.LATEST_VALUE
 import com.memfault.bort.reporting.NumericAgg.MAX
@@ -11,6 +13,10 @@ import com.memfault.bort.reporting.NumericAgg.MIN
 import com.memfault.bort.reporting.NumericAgg.SUM
 import com.memfault.bort.reporting.StateAgg.TIME_PER_HOUR
 import com.memfault.bort.reporting.StateAgg.TIME_TOTALS
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import kotlin.concurrent.thread
 
 class TestReceiver : BroadcastReceiver() {
     override fun onReceive(
@@ -72,13 +78,59 @@ class TestReceiver : BroadcastReceiver() {
                     .event("reporting-maven-kotlin-event", countInReport = true)
                     .add("evented")
 
+                @Suppress("DEPRECATION")
                 Reporting.startSession("reporting-maven-kotlin-session")
                 val sessionDistribution = Reporting.session("reporting-maven-kotlin-session")
                     .distribution("reporting-maven-kotlin-session-dist", aggregations = listOf(MIN))
                 sessionDistribution.record(10)
                 sessionDistribution.record(20)
+                @Suppress("DEPRECATION")
                 Reporting.finishSession("reporting-maven-kotlin-session")
             }
+            "com.memfault.intent.action.ADD_CDR" -> addCustomDataRecording(context, intent)
         }
+    }
+
+    private fun addCustomDataRecording(
+        context: Context,
+        intent: Intent,
+    ) {
+        val sizeBytes = intent.getIntExtra("size_bytes", 1024)
+        val reason = intent.getStringExtra("reason") ?: "reporting-maven-kotlin-cdr"
+        val usePipe = intent.getBooleanExtra("use_pipe", false)
+        val content = cdrContent(sizeBytes)
+        val mimeTypes = listOf("text/plain")
+
+        val pendingResult = goAsync()
+        val result: CompletableFuture<CustomDataRecordingResult>
+        var pipe: Array<ParcelFileDescriptor>? = null
+        var file: File? = null
+        if (usePipe) {
+            val (readEnd, writeEnd) = ParcelFileDescriptor.createPipe().also { pipe = it }
+            thread {
+                try {
+                    ParcelFileDescriptor.AutoCloseOutputStream(writeEnd).use { it.write(content) }
+                } catch (e: IOException) {
+                    // Bort stops reading when the recording is rejected.
+                    Log.w(TAG, "CDR pipe closed early", e)
+                }
+            }
+            result = Reporting.addCustomDataRecording(readEnd, "$reason.txt", reason, mimeTypes)
+        } else {
+            file = File(context.filesDir, "$reason.txt").apply { writeBytes(content) }
+            result = Reporting.addCustomDataRecording(file, reason, mimeTypes, durationMs = 1000)
+        }
+        result.whenComplete { value, error ->
+            Log.i(TAG, "CDR result=${value ?: error} reason=$reason")
+            pipe?.get(0)?.close()
+            file?.delete()
+            pendingResult.finish()
+        }
+    }
+
+    private companion object {
+        private const val TAG = "ReportingMavenKotlin"
+
+        fun cdrContent(sizeBytes: Int): ByteArray = ByteArray(sizeBytes) { ('a' + it % 26).code.toByte() }
     }
 }

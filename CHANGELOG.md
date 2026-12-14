@@ -6,6 +6,87 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project currently does not attempt to adhere to Semantic Versioning, but
 breaking changes are avoided unless absolutely necessary.
 
+## v5.12.0 - December 14, 2026
+
+This release adds Custom Data Recordings from apps, per-app memory metrics and
+upload performance metrics and cuts Bort's CPU usage.
+
+### :rocket: New Features
+
+- Apps can now upload Custom Data Recordings through `reporting-lib` 1.7.0 with
+  `Reporting.addCustomDataRecording()`. The app passes a file or a file
+  descriptor to Bort, which copies it and uploads it. Recordings are limited to
+  20MB by default and to 1 per device per day, matching the Memfault backend's
+  limit. Both limits are controlled from the Memfault backend.
+- Heartbeats now include `uptime_s`, the device uptime in seconds (including
+  time spent in deep sleep), and `boot_id`, the Linux boot ID of the current
+  boot.
+- Bort, UsageReporter and the OTA app are now shrunk by R8 (80% code size
+  reduction, ~7MB reduction on each one). Class names, stack traces, and line
+  numbers are not obfuscated for observability purposes.
+- Updated Retrofit from 2.9.0 to 2.11.0, which ships the R8 rules that Bort
+  needs.
+- `bort_cli.py validate-sdk-integration` has a new `--collect-logs` flag. It
+  collects Bort diagnostics into a zip file that you can send to Memfault
+  support when facing integration issues.
+- `validate-sdk-integration` failures now suggest the most likely fix, with a
+  link to the matching section of the integration guide.
+- Added `sync_memfault_connect_ms`, the round trip time in milliseconds of the
+  periodic device config request to Memfault, including connection setup.
+- Added `sync_memfault_upload_bytes` and `sync_memfault_upload_duration_ms`, the
+  bytes uploaded to Memfault's file storage and how long the uploads took.
+- Added memory metrics for significant apps, summed over each app's processes
+  and sampled at the metrics polling interval (5 minutes by default):
+  `memory_<app>_pss_kb`, `memory_<app>_java_heap_kb`,
+  `memory_<app>_native_heap_kb` and `memory_<app>_graphics_kb`, each with
+  `.mean` and `.max` aggregations. Controlled by the `metrics.collect_memory`
+  setting. Bort now requests the `REAL_GET_TASKS` privileged permission, which
+  it needs to read other apps' memory usage. **Update the
+  `com.memfault.bort.xml` privapp-permissions file along with the Bort APK**: if
+  only the APK is updated, the permission is not granted and only Bort's own
+  apps are reported.
+- Bort Lite now accepts the `REQUEST_METRICS_COLLECTION`,
+  `REQUEST_UPDATE_CONFIGURATION`, `DEV_MODE`, `UPDATE_PROJECT_KEY` and
+  `OVERRIDE_SERIAL` intents from non-root `adb` on Android 13 and later, which
+  blocks intent actions that aren't allow-listed. This means users can install
+  an unmodified Bort Lite APK on a device and use `UPDATE_PROJECT_KEY` to start
+  sending metrics to any project, without root.
+
+### :construction: Fixes
+
+- Reuse `Regex` `Matchers` when parsing logcat lines, pid stats, and system
+  properties. Each matcher allocates native heap memory, which can cause memory
+  churn when parsing many lines.
+- Fixed `structuredlogd` logging a `Data directory doesn't exist` WTF at every
+  process start.
+- Fixed connectivity metrics stopping until the next process restart when
+  `dumpsys wifi` hangs. Bort now kills `dumpsys wifi` after 10 seconds.
+- Client/server mode: fixed a race that could drop the connection and delay
+  transfers by 30 seconds when several files arrived at once. Also fixed a race
+  that could send a file before UsageReporter finished writing it.
+- Logcat processing and scrubbing, batterystats parsing and MAR file compression
+  now run on background-priority threads, using at most half of the device's
+  cores and never more than two.
+- Cut Bort's CPU use per logcat collection by about a third. Scrubbing skips the
+  built-in email and credential rules on lines that cannot match them, and
+  parsing reuses the previous line's timestamp when lines share the same second.
+- Fixed `cpu_usage_pct` counting iowait as busy CPU time. iowait is now treated
+  as idle, matching `top`.
+- When the device serial system property can't be read, Bort and the OTA app now
+  fall back to `Build.getSerial()` (`Build.SERIAL` on Android 7.1 and earlier)
+  before falling back to `ANDROID_ID`.
+- Fixed `cpu_usage_pct` reporting the average since boot as the first sample
+  after a reboot. That sample now only records a baseline.
+- `sync_memfault_failure` now also counts requests to Memfault that fail due to
+  network issues. `sync_memfault_successful` and `sync_memfault_failure` are now
+  always reported in heartbeats, even if their value is `0`.
+- `sync_memfault_successful` and `sync_memfault_failure` are now recorded once
+  per file upload, instead of once per HTTP request (an upload is 3 requests).
+- Fixed the OTA app staying enabled and repeatedly restarting on secondary
+  users. It now disables its components before it reads any of Bort's settings.
+- Fixed an intermittent SELinux policy canary failure in parallel AOSP builds on
+  Android 8.0 and 8.1.
+
 ## v5.11.0 - September 18, 2026
 
 This release adds per-app disk write metrics and USB connector and compliance
@@ -21,7 +102,7 @@ upload any data at all.
   `storage_<app>_logical_write_bytes` counts the bytes written by the app and
   `storage_<app>_write_bytes` counts the bytes actually reaching the physical
   storage.
-- Added USB connector metrics.
+- Added USB connector metrics:
   - `usb.connected.latest`: whether USB is connected
   - `usb.connections.sum`: number of connections
   - `usb.connect_duration_ms.mean`, `usb.connect_duration_ms.max`,

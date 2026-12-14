@@ -334,6 +334,12 @@ private val EXPECTED_SETTINGS = EXPECTED_SETTINGS_DEFAULT.copy(
     logcat2MetricsConfig = JsonObject(mapOf("rules" to JsonArray(emptyList()))),
     metricsLocationEnabled = false,
     metricsLocationCommandTimeout = 30.seconds.boxed(),
+    customDataRecordingMaxSizeBytes = 30_000_000,
+    customDataRecordingRateLimitingSettings = RateLimitingSettings(
+        defaultCapacity = 5,
+        defaultPeriod = 1.hours.boxed(),
+        maxBuckets = 20,
+    ),
 )
 
 internal val SETTINGS_FIXTURE = """
@@ -464,6 +470,12 @@ internal val SETTINGS_FIXTURE = """
                     "default_capacity": 5,
                     "default_period_ms": 900000,
                     "max_buckets": 1
+                },
+                "custom_data_recording.max_size_bytes": 30000000,
+                "custom_data_recording.rate_limiting_settings": {
+                    "default_capacity": 5,
+                    "default_period_ms": 3600000,
+                    "max_buckets": 20
                 },
                 "selinux_violation_events.data_source_enabled": false,
                 "selinux_violation_events.rate_limiting_settings": {

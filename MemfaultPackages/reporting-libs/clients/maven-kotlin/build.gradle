@@ -3,6 +3,10 @@ apply plugin: 'kotlin-android'
 apply from: rootProject.file('properties.gradle')
 apply plugin: 'common-android'
 
+repositories {
+    mavenLocal()
+}
+
 android {
     namespace 'com.memfault.bort.reporting.maven.kotlin'
 

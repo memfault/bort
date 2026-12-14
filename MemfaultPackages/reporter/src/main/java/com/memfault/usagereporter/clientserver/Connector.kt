@@ -43,10 +43,11 @@ class ClientConnector(
     var socket = AsynchronousSocketChannel.open()
 
     override suspend fun run(scope: CoroutineScope) {
-        // This is just here so that we don't attempt to connect before the server socket is set up during E2E tests
-        // (the retry would be too long for the test).
-        delay(250.milliseconds)
         while (true) {
+            // This is just here so that we don't attempt to connect before the server socket is set up during E2E tests
+            // (the retry would be too long for the test). Both sides reconnect after the same retryDelay, so the client
+            // needs this head start on every attempt.
+            delay(250.milliseconds)
             try {
                 Logger.d("ClientConnector: open on $port")
                 socket.use {

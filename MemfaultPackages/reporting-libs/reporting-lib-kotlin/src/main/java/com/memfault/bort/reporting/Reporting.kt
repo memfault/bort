@@ -2,6 +2,7 @@ package com.memfault.bort.reporting
 
 import android.app.Application
 import android.content.Context
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import com.memfault.bort.reporting.DataType.DOUBLE
 import com.memfault.bort.reporting.DataType.STRING
@@ -16,6 +17,7 @@ import com.memfault.bort.reporting.RemoteMetricsService.HEARTBEAT_REPORT
 import com.memfault.bort.reporting.RemoteMetricsService.SESSION_REPORT
 import com.memfault.bort.reporting.ReportingClient.Report
 import com.memfault.bort.reporting.ReportingClient.SessionReport
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 
@@ -62,6 +64,47 @@ public interface ReportingSdk {
     ): CompletableFuture<Boolean>
 
     /**
+     * Uploads a [file] to Memfault as a Custom Data Recording.
+     *
+     * The returned future completes once Bort has copied or rejected it.
+     * The copy always runs on a background thread.
+     *
+     * @param reason why the recording was captured, e.g. "mcu-coredump".
+     * @param mimeTypes the recording's mimetypes, e.g. "application/octet-stream". May be empty.
+     * @param durationMs how long the recording spans, or 0.
+     * @param startTimeMs wall clock time when the recording started.
+     */
+    public fun addCustomDataRecording(
+        file: File,
+        reason: String,
+        mimeTypes: List<String>,
+        durationMs: Long = 0,
+        startTimeMs: Long = timestamp() - durationMs,
+    ): CompletableFuture<CustomDataRecordingResult>
+
+    /**
+     * Uploads the content of a [fileDescriptor] to Memfault as a Custom Data Recording.
+     *
+     * The returned future completes once Bort has copied or rejected the recording. The caller owns
+     * [fileDescriptor] and must close it then. The copy always runs on a background thread. A pipe must
+     * deliver all of its data within 1 minute, or the result is an error.
+     *
+     * @param fileName the name of the recording's file, as shown in Memfault.
+     * @param reason why the recording was captured, e.g. "mcu-coredump".
+     * @param mimeTypes the recording's mimetypes, e.g. "application/octet-stream". May be empty.
+     * @param durationMs how long the recording spans, or 0.
+     * @param startTimeMs wall clock time when the recording started.
+     */
+    public fun addCustomDataRecording(
+        fileDescriptor: ParcelFileDescriptor,
+        fileName: String,
+        reason: String,
+        mimeTypes: List<String>,
+        durationMs: Long = 0,
+        startTimeMs: Long = timestamp() - durationMs,
+    ): CompletableFuture<CustomDataRecordingResult>
+
+    /**
      * Shuts down the executor backing the Reporting library. The instance of the Reporting library will not process
      * any more metrics.
      */
@@ -105,6 +148,7 @@ public object Reporting : ReportingSdk by ReportingClient(
  * AndroidManifest.xml, and avoid using a static Context.
  * - Pass in a custom ExecutorService to allow scheduling the IPC calls on a different thread. If none is provided,
  * work will be scheduled on an [Executors.newSingleThreadExecutor] by default, unless [immediate] is set to true.
+ * Custom Data Recordings always run on their own thread.
  *
  * Sample usage:
  *
@@ -178,6 +222,27 @@ public class ReportingClient @JvmOverloads constructor(
             false,
             name,
         ),
+    )
+
+    public override fun addCustomDataRecording(
+        file: File,
+        reason: String,
+        mimeTypes: List<String>,
+        durationMs: Long,
+        startTimeMs: Long,
+    ): CompletableFuture<CustomDataRecordingResult> = remoteMetricsService.addCustomDataRecording(
+        CustomDataRecording(file, reason, mimeTypes, startTimeMs, durationMs),
+    )
+
+    public override fun addCustomDataRecording(
+        fileDescriptor: ParcelFileDescriptor,
+        fileName: String,
+        reason: String,
+        mimeTypes: List<String>,
+        durationMs: Long,
+        startTimeMs: Long,
+    ): CompletableFuture<CustomDataRecordingResult> = remoteMetricsService.addCustomDataRecording(
+        CustomDataRecording(fileDescriptor, fileName, reason, mimeTypes, startTimeMs, durationMs),
     )
 
     public override fun shutdown(): Unit = remoteMetricsService.shutdown()

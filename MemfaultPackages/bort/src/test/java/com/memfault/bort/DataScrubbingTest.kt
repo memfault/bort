@@ -2,6 +2,7 @@ package com.memfault.bort
 
 import assertk.assertThat
 import assertk.assertions.isEqualTo
+import assertk.assertions.isSameInstanceAs
 import org.junit.Test
 
 class DataScrubbingTest {
@@ -43,6 +44,19 @@ class DataScrubbingTest {
                 "short u: {{USERNAME}} p: {{PASSWORD}}",
             ),
         )
+    }
+
+    @Test
+    fun linesWithoutRequiredSubstringsAreReturnedUnchanged() {
+        val line = "ActivityManager: Start proc 1234:com.example/u0a42 for service"
+        assertThat(EmailScrubbingRule.clean(line)).isSameInstanceAs(line)
+        assertThat(CredentialScrubbingRule.clean(line)).isSameInstanceAs(line)
+    }
+
+    @Test
+    fun loginCredentialStillMatches() {
+        assertThat(CredentialScrubbingRule.clean("login admin pw secret"))
+            .isEqualTo("login {{USERNAME}} pw {{PASSWORD}}")
     }
 
     @Test
